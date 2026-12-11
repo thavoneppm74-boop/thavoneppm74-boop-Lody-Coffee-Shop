@@ -1,0 +1,1513 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Default-Deny Safety Net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ---------------------------------------------------------
+    // Core Helpers (Auth -> Static Validation -> DB Lookups)
+    // ---------------------------------------------------------
+    function isSignedIn() {
+      return request.auth != null;
+    }
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_-]+$');
+    }
+    function incoming() {
+      return request.resource.data;
+    }
+    function existing() {
+      return resource.data;
+    }
+    function str(val, maxLen) {
+      return val is string && val.size() <= maxLen;
+    }
+    function nonEmptyStr(val, maxLen) {
+      return val is string && val.size() >= 1 && val.size() <= maxLen;
+    }
+    function num(val) {
+      return val is int || val is float;
+    }
+    function nonNeg(val) {
+      return (val is int || val is float) && val >= 0;
+    }
+    function boundedList(val, maxLen) {
+      return val is list && val.size() <= maxLen;
+    }
+    function emailKey(email) {
+      return email.lower().replace('[^a-z0-9_-]', '_');
+    }
+
+    // Bootstrapped Owner (Verified Email Only)
+    function isBootstrappedOwner() {
+      return isVerified()
+        && 'email' in request.auth.token
+        && request.auth.token.email is string
+        && request.auth.token.email.lower() == 'souksakhonecoffeeshop@gmail.com';
+    }
+
+    function userDocExists() {
+      return exists(/databases/$(database)/documents/users/$(request.auth.uid));
+    }
+    function userDoc() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+    }
+    function isOwnerDoc(u) {
+      return u.isActive == true && 'role' in u && u.role == 'owner';
+    }
+    function canAccessBranchDoc(u, branchId) {
+      return isOwnerDoc(u) || (
+        u.isActive == true &&
+        'branchId' in u &&
+        (u.branchId == 'all' || u.branchId == branchId || branchId == 'all')
+      );
+    }
+    function hasPermInDoc(u, moduleKey, actionKey) {
+      return u.isActive == true &&
+        'permissions' in u &&
+        u.permissions is map &&
+        moduleKey in u.permissions &&
+        u.permissions[moduleKey] is map &&
+        actionKey in u.permissions[moduleKey] &&
+        u.permissions[moduleKey][actionKey] == true;
+    }
+    function hasPermDoc(u, moduleKey, actionKey) {
+      return isOwnerDoc(u) || hasPermInDoc(u, moduleKey, actionKey);
+    }
+    function isActiveStaff() {
+      return isVerified() && userDocExists() && userDoc().isActive == true;
+    }
+    function isOwner() {
+      return isBootstrappedOwner() || (isVerified() && userDocExists() && isOwnerDoc(userDoc()));
+    }
+    function canAccessBranch(branchId) {
+      return isBootstrappedOwner() || (isVerified() && userDocExists() && canAccessBranchDoc(userDoc(), branchId));
+    }
+    function hasPerm(moduleKey, actionKey) {
+      return isBootstrappedOwner() || (isVerified() && userDocExists() && hasPermDoc(userDoc(), moduleKey, actionKey));
+    }
+    function matchesStaffInvite(inv) {
+      return inv.isActive == true &&
+        incoming().role == inv.role &&
+        incoming().branchId == inv.branchId &&
+        incoming().isActive == inv.isActive &&
+        incoming().permissions == inv.permissions;
+    }
+
+    // ---------------------------------------------------------
+    // Validation Blueprints
+    // ---------------------------------------------------------
+    function isValidPermissionsMap(p) {
+      return p is map && p.keys().hasOnly([
+        'dashboard', 'pos', 'tables', 'kds', 'menu', 'recipes',
+        'inventory', 'members', 'finance', 'employees', 'online_orders', 'settings'
+      ]);
+    }
+
+    function isValidBusinessSettings(d) {
+      return d.keys().hasAll(['businessName', 'businessNameLo', 'baseCurrency', 'exchangeRates', 'taxRate', 'serviceChargeRate', 'updatedByUid', 'createdAt', 'updatedAt'])
+        && d.keys().hasOnly(['businessName', 'businessNameLo', 'tagline', 'taglineLo', 'heroSubtitle', 'heroSubtitleLo', 'heroImageUrl', 'ownerName', 'ownerEmail', 'baseCurrency', 'exchangeRates', 'taxRate', 'serviceChargeRate', 'posBillAutoHideMinutes', 'receiptFooter', 'loyaltyConfig', 'printerConfig', 'managerPinConfig', 'updatedByUid', 'createdAt', 'updatedAt'])
+        && nonEmptyStr(d.businessName, 120)
+        && nonEmptyStr(d.businessNameLo, 120)
+        && (!('tagline' in d) || str(d.tagline, 200))
+        && (!('taglineLo' in d) || str(d.taglineLo, 200))
+        && (!('heroSubtitle' in d) || str(d.heroSubtitle, 300))
+        && (!('heroSubtitleLo' in d) || str(d.heroSubtitleLo, 300))
+        && (!('heroImageUrl' in d) || str(d.heroImageUrl, 120000))
+        && (!('ownerName' in d) || str(d.ownerName, 120))
+        && (!('ownerEmail' in d) || str(d.ownerEmail, 160))
+        && d.baseCurrency in ['LAK', 'THB', 'USD']
+        && d.exchangeRates is map
+        && d.exchangeRates.keys().hasAll(['LAK', 'THB', 'USD'])
+        && d.exchangeRates.keys().hasOnly(['LAK', 'THB', 'USD'])
+        && nonNeg(d.exchangeRates.LAK)
+        && nonNeg(d.exchangeRates.THB)
+        && nonNeg(d.exchangeRates.USD)
+        && nonNeg(d.taxRate) && d.taxRate <= 50
+        && nonNeg(d.serviceChargeRate) && d.serviceChargeRate <= 50
+        && (!('posBillAutoHideMinutes' in d) || (nonNeg(d.posBillAutoHideMinutes) && d.posBillAutoHideMinutes <= 120))
+        && (!('receiptFooter' in d) || str(d.receiptFooter, 300))
+        && (!('loyaltyConfig' in d) || d.loyaltyConfig is map)
+        && (!('printerConfig' in d) || d.printerConfig is map)
+        && (!('managerPinConfig' in d) || d.managerPinConfig is map)
+        && isValidId(d.updatedByUid)
+        && d.createdAt is timestamp
+        && d.updatedAt is timestamp;
+    }
+
+    function isValidBranch(d) {
+      return d.keys().hasAll(['code', 'name', 'nameLo', 'isActive', 'createdAt', 'updatedAt'])
+        && d.keys().hasOnly(['code', 'name', 'nameLo', 'address', 'phone', 'openHours', 'isActive', 'createdAt', 'updatedAt'])
+        && nonEmptyStr(d.code, 32)
+        && nonEmptyStr(d.name, 120)
+        && nonEmptyStr(d.nameLo, 120)
+        && (!('address' in d) || str(d.address, 250))
+        && (!('phone' in d) || str(d.phone, 40))
+        && (!('openHours' in d) || str(d.openHours, 80))
+        && d.isActive is bool
+        && d.createdAt is timestamp
+        && d.updatedAt is timestamp;
+    }
+
+    function isValidUser(d) {
+      return d.keys().hasAll(['uid', 'email', 'displayName', 'role', 'branchId', 'isActive', 'permissions', 'createdAt', 'updatedAt'])
+        && d.keys().hasOnly(['uid', 'email', 'displayName', 'photoUrl', 'role', 'branchId', 'isActive', 'permissions', 'createdAt', 'updatedAt'])
+        && isValidId(d.uid)
+        && nonEmptyStr(d.email, 160)
+        && nonEmptyStr(d.displayName, 120)
+        && (!('photoUrl' in d) || str(d.photoUrl, 120000))
+        && d.role in ['owner', 'manager', 'cashier', 'kitchen', 'barista', 'store']
+        && isValidId(d.branchId) && d.branchId.size() <= 64
+        && d.isActive is bool
+        && isValidPermissionsMap(d.permissions)
+        && d.createdAt is timestamp
+        && d.updatedAt is timestamp;
+    }
+
+    function isValidStaffInvite(d) {
+      return d.keys().hasAll(['email', 'displayName', 'role', 'branchId', 'isActive', 'permissions', 'createdByUid', 'createdAt', 'updatedAt'])
+        && d.keys().hasOnly(['email', 'displayName', 'photoUrl', 'role', 'branchId', 'isActive', 'permissions', 'createdByUid', 'createdAt', 'updatedAt'])
+        && nonEmptyStr(d.email, 160)
+        && nonEmptyStr(d.displayName, 120)
+        && (!('photoUrl' in d) || str(d.photoUrl, 120000))
+        && d.role in ['owner', 'manager', 'cashier', 'kitchen', 'barista', 'store']
+        && isValidId(d.branchId) && d.branchId.size() <= 64
+        && d.isActive is bool
+        && isValidPermissionsMap(d.permissions)
+        && isValidId(d.createdByUid)
+        && d.createdAt is timestamp
+        && d.updatedAt is timestamp;
+    }
+
+    function isValidCategory(d) {
+      return d.keys().hasAll(['name', 'nameLo', 'sortOrder', 'isActive', 'createdAt', 'updatedAt'])
+        && d.keys().hasOnly(['name', 'nameLo', 'sortOrder', 'isActive', 'createdAt', 'updatedAt'])
+        && nonEmptyStr(d.name, 80)
+        && nonEmptyStr(d.nameLo, 80)
+        && num(d.sortOrder)
+        && d.isActive is bool
+        && d.createdAt is timestamp
+        && d.updatedAt is timestamp;
+    }
+
+    function isValidModifierGroup(d) {
+      return d.keys().hasAll(['name', 'nameLo', 'required', 'multiSelect', 'options', 'createdAt', 'updatedAt'])
+        && d.keys().hasOnly(['name', 'nameLo', 'required', 'multiSelect', 'options', 'createdAt', 'updatedAt'])
+        && nonEmptyStr(d.name, 80)
+        && nonEmptyStr(d.nameLo, 80)
+        && d.required is bool
+        && d.multiSelect is bool
+        && boundedList(d.options, 30)
+        && (d.options.size() == 0 || d.options[0] is map)
+        && d.createdAt is timestamp
+        && d.updatedAt is timestamp;
+    }
+
+    function isValidProduct(d) {
+      return d.keys().hasAll(['sku', 'name', 'nameLo', 'categoryId', 'station', 'price', 'cost', 'showOnline', 'isActive', 'createdAt', 'updatedAt'])
+        && d.keys().hasOnly(['sku', 'name', 'nameLo', 'description', 'descriptionLo', 'categoryId', 'station', 'price', 'cost', 'prepMinutes', 'imageUrl', 'modifierGroupIds', 'branchOverrides', 'showOnline', 'isActive', 'createdAt', 'updatedAt'])
+        && nonEmptyStr(d.sku, 40)
+        && nonEmptyStr(d.name, 120)
+        && nonEmptyStr(d.nameLo, 120)
+        && (!('description' in d) || str(d.description, 300))
+        && (!('descriptionLo' in d) || str(d.descriptionLo, 300))
+        && isValidId(d.categoryId) && d.categoryId.size() <= 64
+        && d.station in ['kitchen', 'bar', 'dessert']
+        && nonNeg(d.price)
+        && nonNeg(d.cost)
+        && (!('prepMinutes' in d) || (nonNeg(d.prepMinutes) && d.prepMinutes <= 180))
+        && (!('imageUrl' in d) || str(d.imageUrl, 120000))
+        && (!('modifierGroupIds' in d) || (boundedList(d.modifierGroupIds, 20) && (d.modifierGroupIds.size() == 0 || isValidId(d.modifierGroupIds[0]))))
+        && (!('branchOverrides' in d) || d.branchOverrides is map)
+        && d.showOnline is bool
+        && d.isActive is bool
+        && d.createdAt is timestamp
+        && d.updatedAt is timestamp;
+    }
+
+    function isValidRecipeGuide(d) {
+      return d.keys().hasAll(['productId', 'prepMinutes', 'ingredients', 'steps', 'totalCost', 'createdAt', 'updatedAt'])
+        && d.keys().hasOnly(['productId', 'prepMinutes', 'servingVessel', 'servingVesselLo', 'yieldLabel', 'yieldLabelLo', 'variants', 'ingredients', 'steps', 'garnishNote', 'garnishNoteLo', 'allergens', 'totalCost', 'note', 'createdAt', 'updatedAt'])
+        && isValidId(d.productId) && d.productId.size() <= 64
+        && nonNeg(d.prepMinutes) && d.prepMinutes <= 240
+        && (!('servingVessel' in d) || str(d.servingVessel, 100))
+        && (!('servingVesselLo' in d) || str(d.servingVesselLo, 100))
+        && (!('yieldLabel' in d) || str(d.yieldLabel, 80))
+        && (!('yieldLabelLo' in d) || str(d.yieldLabelLo, 80))
+        && (!('variants' in d) || (boundedList(d.variants, 8) && (d.variants.size() == 0 || d.variants[0] is map)))
+        && boundedList(d.ingredients, 40) && (d.ingredients.size() == 0 || d.ingredients[0] is map)
+        && boundedList(d.steps, 20) && (d.steps.size() == 0 || d.steps[0] is map)
+        && (!('garnishNote' in d) || str(d.garnishNote, 240))
+        && (!('garnishNoteLo' in d) || str(d.garnishNoteLo, 240))
+        && (!('allergens' in d) || (boundedList(d.allergens, 10) && (d.allergens.size() == 0 || str(d.allergens[0], 40))))
+        && nonNeg(d.totalCost)
+        && (!('note' in d) || str(d.note, 300))
+        && d.createdAt is timestamp
+        && d.updatedAt is timestamp;
+    }
+
+    function isValidIngredient(d) {
+      return d.keys().hasAll(['sku', 'name', 'nameLo', 'category', 'baseUnit', 'purchaseUnit', 'conversionFactor', 'minStock', 'wacCostPerBaseUnit', 'branchStocks', 'kitchenStatus', 'createdAt', 'updatedAt'])
+        && d.keys().hasOnly(['sku', 'name', 'nameLo', 'category', 'baseUnit', 'purchaseUnit', 'conversionFactor', 'minStock', 'wacCostPerBaseUnit', 'branchStocks', 'kitchenStatus', 'createdAt', 'updatedAt'])
+        && nonEmptyStr(d.sku, 40)
+        && nonEmptyStr(d.name, 120)
+        && nonEmptyStr(d.nameLo, 120)
+        && str(d.category, 60)
+        && d.baseUnit in ['g', 'ml', 'piece']
+        && d.purchaseUnit in ['kg', 'L', 'box', 'bag', 'piece']
+        && num(d.conversionFactor) && d.conversionFactor > 0
+        && nonNeg(d.minStock)
+        && nonNeg(d.wacCostPerBaseUnit)
+        && d.branchStocks is map
+        && d.kitchenStatus in ['ok', 'low', 'out']
+        && d.createdAt is timestamp
+        && d.updatedAt is timestamp;
+    }
+
+    function isValidStockTransaction(d) {
+      return d.keys().hasAll(['branchId', 'ingredientId', 'ingredientName', 'type', 'source', 'qtyDelta', 'qtyAfter', 'unit', 'txDate', 'createdByUid', 'createdAt'])
+        && d.keys().hasOnly(['branchId', 'ingredientId', 'ingredientName', 'category', 'type', 'source', 'qtyDelta', 'qtyAfter', 'unit', 'unitCost', 'totalCost', 'txDate', 'expenseId', 'orderId', 'orderNumber', 'paidByName', 'note', 'createdByUid', 'createdAt'])
+        && isValidId(d.branchId) && d.branchId.size() <= 64
+        && isValidId(d.ingredientId) && d.ingredientId.size() <= 64
+        && nonEmptyStr(d.ingredientName, 120)
+        && (!('category' in d) || str(d.category, 60))
+        && d.type in ['in', 'out', 'adjust']
+        && d.source in ['expense', 'manual', 'csv', 'sale', 'void']
+        && num(d.qtyDelta)
+        && nonNeg(d.qtyAfter)
+        && nonEmptyStr(d.unit, 20)
+        && (!('unitCost' in d) || nonNeg(d.unitCost))
+        && (!('totalCost' in d) || nonNeg(d.totalCost))
+        && nonEmptyStr(d.txDate, 20)
+        && (!('expenseId' in d) || str(d.expenseId, 64))
+        && (!('orderId' in d) || str(d.orderId, 64))
+        && (!('orderNumber' in d) || str(d.orderNumber, 40))
+        && (!('paidByName' in d) || str(d.paidByName, 120))
+        && (!('note' in d) || str(d.note, 240))
+        && isValidId(d.createdByUid)
+        && d.createdAt is timestamp;
+    }
+
+    function isValidDiningTable(d) {
+      return d.keys().hasAll(['branchId', 'code', 'name', 'zone', 'seats', 'status', 'createdAt', 'updatedAt'])
+        && d.keys().hasOnly(['branchId', 'code', 'name', 'nameLo', 'zone', 'zoneLo', 'seats', 'actualGuests', 'occupiedAtMs', 'status', 'currentOrderId', 'reservation', 'createdAt', 'updatedAt'])
+        && isValidId(d.branchId) && d.branchId.size() <= 64
+        && nonEmptyStr(d.code, 20)
+        && nonEmptyStr(d.name, 60)
+        && (!('nameLo' in d) || str(d.nameLo, 60))
+        && nonEmptyStr(d.zone, 60)
+        && (!('zoneLo' in d) || str(d.zoneLo, 60))
+        && num(d.seats) && d.seats >= 1 && d.seats <= 40
+        && (!('actualGuests' in d) || (num(d.actualGuests) && d.actualGuests >= 0 && d.actualGuests <= 100))
+        && (!('occupiedAtMs' in d) || nonNeg(d.occupiedAtMs))
+        && d.status in ['available', 'occupied', 'reserved', 'billing', 'cleaning']
+        && (!('currentOrderId' in d) || str(d.currentOrderId, 64))
+        && (!('reservation' in d) || d.reservation is map)
+        && d.createdAt is timestamp
+        && d.updatedAt is timestamp;
+    }
+
+    function isValidDiningTableUpdate(d, changed) {
+      return (!('branchId' in d) || (isValidId(d.branchId) && d.branchId.size() <= 64))
+        && (!('code' in changed) || nonEmptyStr(d.code, 20))
+        && (!('name' in changed) || nonEmptyStr(d.name, 60))
+        && (!('nameLo' in changed) || !('nameLo' in d) || str(d.nameLo, 60))
+        && (!('zone' in changed) || nonEmptyStr(d.zone, 60))
+        && (!('zoneLo' in changed) || !('zoneLo' in d) || str(d.zoneLo, 60))
+        && (!('seats' in changed) || (num(d.seats) && d.seats >= 1 && d.seats <= 40))
+        && (!('actualGuests' in changed) || !('actualGuests' in d) || (num(d.actualGuests) && d.actualGuests >= 0 && d.actualGuests <= 100))
+        && (!('occupiedAtMs' in changed) || !('occupiedAtMs' in d) || nonNeg(d.occupiedAtMs))
+        && (!('status' in changed) || d.status in ['available', 'occupied', 'reserved', 'billing', 'cleaning'])
+        && (!('currentOrderId' in changed) || !('currentOrderId' in d) || str(d.currentOrderId, 64))
+        && (!('reservation' in changed) || !('reservation' in d) || d.reservation is map)
+        && d.updatedAt is timestamp;
+    }
+
+    function isValidPublicTable(d) {
+      return d.keys().hasAll(['branchId', 'code', 'name', 'zone', 'seats', 'status', 'createdAt', 'updatedAt'])
+        && d.keys().hasOnly(['branchId', 'code', 'name', 'nameLo', 'zone', 'zoneLo', 'seats', 'status', 'createdAt', 'updatedAt'])
+        && isValidId(d.branchId) && d.branchId.size() <= 64
+        && nonEmptyStr(d.code, 20)
+        && nonEmptyStr(d.name, 60)
+        && (!('nameLo' in d) || str(d.nameLo, 60))
+        && nonEmptyStr(d.zone, 60)
+        && (!('zoneLo' in d) || str(d.zoneLo, 60))
+        && num(d.seats) && d.seats >= 1 && d.seats <= 40
+        && d.status in ['available', 'occupied', 'reserved', 'billing', 'cleaning']
+        && d.createdAt is timestamp
+        && d.updatedAt is timestamp;
+    }
+
+    function isValidPublicTableUpdate(d, changed) {
+      return (!('branchId' in d) || (isValidId(d.branchId) && d.branchId.size() <= 64))
+        && (!('code' in changed) || nonEmptyStr(d.code, 20))
+        && (!('name' in changed) || nonEmptyStr(d.name, 60))
+        && (!('nameLo' in changed) || !('nameLo' in d) || str(d.nameLo, 60))
+        && (!('zone' in changed) || nonEmptyStr(d.zone, 60))
+        && (!('zoneLo' in changed) || !('zoneLo' in d) || str(d.zoneLo, 60))
+        && (!('seats' in changed) || (num(d.seats) && d.seats >= 1 && d.seats <= 40))
+        && (!('status' in changed) || d.status in ['available', 'occupied', 'reserved', 'billing', 'cleaning'])
+        && d.updatedAt is timestamp;
+    }
+
+    function isValidTableReservation(d) {
+      return d.keys().hasAll(['reservationNumber', 'branchId', 'tableId', 'tableCode', 'tableName', 'zone', 'guestName', 'guestPhone', 'date', 'time', 'guests', 'status', 'createdAt', 'updatedAt'])
+        && d.keys().hasOnly(['reservationNumber', 'branchId', 'tableId', 'tableCode', 'tableName', 'zone', 'guestName', 'guestPhone', 'date', 'time', 'guests', 'note', 'preOrderItems', 'preOrderTotal', 'linkedOrderId', 'status', 'createdAt', 'updatedAt'])
+        && nonEmptyStr(d.reservationNumber, 40)
+        && isValidId(d.branchId) && d.branchId.size() <= 64
+        && isValidId(d.tableId) && d.tableId.size() <= 64
+        && nonEmptyStr(d.tableCode, 20)
+        && nonEmptyStr(d.tableName, 60)
+        && nonEmptyStr(d.zone, 60)
+        && nonEmptyStr(d.guestName, 120)
+        && nonEmptyStr(d.guestPhone, 40) && d.guestPhone.size() >= 4
+        && nonEmptyStr(d.date, 20)
+        && nonEmptyStr(d.time, 20)
+        && num(d.guests) && d.guests >= 1 && d.guests <= 40
+        && (!('note' in d) || str(d.note, 300))
+        && (!('preOrderItems' in d) || (boundedList(d.preOrderItems, 50) && (d.preOrderItems.size() == 0 || d.preOrderItems[0] is map)))
+        && (!('preOrderTotal' in d) || nonNeg(d.preOrderTotal))
+        && (!('linkedOrderId' in d) || str(d.linkedOrderId, 64))
+        && d.status in ['pending', 'confirmed', 'seated', 'completed', 'cancelled']
+        && d.createdAt is timestamp
+        && d.updatedAt is timestamp;
+    }
+
+    function isValidPublicTableSlot(d) {
+      return d.keys().hasAll(['branchId', 'tableId', 'date', 'time', 'guests', 'status', 'createdAt', 'updatedAt'])
+        && d.keys().hasOnly(['branchId', 'tableId', 'date', 'time', 'guests', 'status', 'createdAt', 'updatedAt'])
+        && isValidId(d.branchId) && d.branchId.size() <= 64
+        && isValidId(d.tableId) && d.tableId.size() <= 64
+        && nonEmptyStr(d.date, 20)
+        && nonEmptyStr(d.time, 20)
+        && num(d.guests) && d.guests >= 1 && d.guests <= 40
+        && d.status in ['pending', 'confirmed', 'seated', 'completed', 'cancelled']
+        && d.createdAt is timestamp
+        && d.updatedAt is timestamp;
+    }
+
+    function isValidOrder(d) {
+      return d.keys().hasAll(['orderNumber', 'branchId', 'source', 'orderType', 'items', 'currency', 'exchangeRatesSnapshot', 'subtotal', 'discountAmount', 'serviceChargeAmount', 'taxAmount', 'netTotal', 'paidAmount', 'dueAmount', 'cogsCost', 'status', 'paymentStatus', 'createdByUid', 'createdAt', 'updatedAt'])
+        && d.keys().hasOnly(['orderNumber', 'branchId', 'source', 'orderType', 'tableId', 'tableName', 'guestCount', 'memberId', 'memberName', 'memberTier', 'customerName', 'customerPhone', 'deliveryAddress', 'items', 'currency', 'exchangeRatesSnapshot', 'subtotal', 'discountAmount', 'memberDiscountAmount', 'promoId', 'promoName', 'promoCode', 'promoDiscountAmount', 'pointsRedeemed', 'pointsDiscountAmount', 'pointsEarned', 'serviceChargeAmount', 'taxAmount', 'netTotal', 'paidAmount', 'dueAmount', 'cogsCost', 'status', 'paymentStatus', 'note', 'isHeld', 'heldAtMs', 'isCredit', 'creditDueDate', 'creditNote', 'stockDeducted', 'paidForTableNames', 'voidReason', 'voidedByEmail', 'voidedAtMs', 'openedAtMs', 'createdByUid', 'createdAt', 'updatedAt'])
+        && nonEmptyStr(d.orderNumber, 40)
+        && isValidId(d.branchId) && d.branchId.size() <= 64
+        && d.source in ['pos', 'online']
+        && d.orderType in ['dine_in', 'takeaway', 'delivery']
+        && (!('tableId' in d) || str(d.tableId, 64))
+        && (!('tableName' in d) || str(d.tableName, 60))
+        && (!('guestCount' in d) || (num(d.guestCount) && d.guestCount >= 0 && d.guestCount <= 100))
+        && (!('memberId' in d) || str(d.memberId, 64))
+        && (!('memberName' in d) || str(d.memberName, 120))
+        && (!('memberTier' in d) || str(d.memberTier, 20))
+        && (!('customerName' in d) || str(d.customerName, 120))
+        && (!('customerPhone' in d) || str(d.customerPhone, 40))
+        && (!('deliveryAddress' in d) || str(d.deliveryAddress, 240))
+        && boundedList(d.items, 100) && (d.items.size() == 0 || d.items[0] is map)
+        && d.currency in ['LAK', 'THB', 'USD']
+        && d.exchangeRatesSnapshot is map
+        && nonNeg(d.subtotal)
+        && nonNeg(d.discountAmount)
+        && (!('memberDiscountAmount' in d) || nonNeg(d.memberDiscountAmount))
+        && (!('promoId' in d) || str(d.promoId, 64))
+        && (!('promoName' in d) || str(d.promoName, 120))
+        && (!('promoCode' in d) || str(d.promoCode, 40))
+        && (!('promoDiscountAmount' in d) || nonNeg(d.promoDiscountAmount))
+        && (!('pointsRedeemed' in d) || nonNeg(d.pointsRedeemed))
+        && (!('pointsDiscountAmount' in d) || nonNeg(d.pointsDiscountAmount))
+        && (!('pointsEarned' in d) || nonNeg(d.pointsEarned))
+        && nonNeg(d.serviceChargeAmount)
+        && nonNeg(d.taxAmount)
+        && nonNeg(d.netTotal)
+        && nonNeg(d.paidAmount)
+        && nonNeg(d.dueAmount)
+        && nonNeg(d.cogsCost)
+        && d.status in ['open', 'sent', 'completed', 'cancelled']
+        && d.paymentStatus in ['unpaid', 'partial', 'pending_verification', 'paid', 'credit']
+        && (!('note' in d) || str(d.note, 300))
+        && (!('isHeld' in d) || d.isHeld is bool)
+        && (!('heldAtMs' in d) || nonNeg(d.heldAtMs))
+        && (!('isCredit' in d) || d.isCredit is bool)
+        && (!('creditDueDate' in d) || str(d.creditDueDate, 20))
+        && (!('creditNote' in d) || str(d.creditNote, 240))
+        && (!('stockDeducted' in d) || d.stockDeducted is bool)
+        && (!('paidForTableNames' in d) || str(d.paidForTableNames, 160))
+        && (!('voidReason' in d) || str(d.voidReason, 240))
+        && (!('voidedByEmail' in d) || str(d.voidedByEmail, 160))
+        && (!('voidedAtMs' in d) || nonNeg(d.voidedAtMs))
+        && (!('openedAtMs' in d) || nonNeg(d.openedAtMs))
+        && isValidId(d.createdByUid)
+        && d.createdAt is timestamp
+        && d.updatedAt is timestamp;
+    }
+
+    function isValidOrderUpdate(d, changed) {
+      return (!('branchId' in d) || (isValidId(d.branchId) && d.branchId.size() <= 64))
+        && (!('orderType' in changed) || d.orderType in ['dine_in', 'takeaway', 'delivery'])
+        && (!('tableId' in changed) || !('tableId' in d) || str(d.tableId, 64))
+        && (!('tableName' in changed) || !('tableName' in d) || str(d.tableName, 80))
+        && (!('guestCount' in changed) || !('guestCount' in d) || (num(d.guestCount) && d.guestCount >= 0 && d.guestCount <= 100))
+        && (!('memberId' in changed) || !('memberId' in d) || str(d.memberId, 64))
+        && (!('memberName' in changed) || !('memberName' in d) || str(d.memberName, 120))
+        && (!('memberTier' in changed) || !('memberTier' in d) || str(d.memberTier, 20))
+        && (!('customerName' in changed) || !('customerName' in d) || str(d.customerName, 120))
+        && (!('customerPhone' in changed) || !('customerPhone' in d) || str(d.customerPhone, 40))
+        && (!('deliveryAddress' in changed) || !('deliveryAddress' in d) || str(d.deliveryAddress, 240))
+        && (!('items' in changed) || (boundedList(d.items, 100) && (d.items.size() == 0 || d.items[0] is map)))
+        && (!('currency' in changed) || d.currency in ['LAK', 'THB', 'USD'])
+        && (!('subtotal' in changed) || nonNeg(d.subtotal))
+        && (!('discountAmount' in changed) || nonNeg(d.discountAmount))
+        && (!('memberDiscountAmount' in changed) || !('memberDiscountAmount' in d) || nonNeg(d.memberDiscountAmount))
+        && (!('promoId' in changed) || !('promoId' in d) || str(d.promoId, 64))
+        && (!('promoName' in changed) || !('promoName' in d) || str(d.promoName, 120))
+        && (!('promoCode' in changed) || !('promoCode' in d) || str(d.promoCode, 40))
+        && (!('promoDiscountAmount' in changed) || !('promoDiscountAmount' in d) || nonNeg(d.promoDiscountAmount))
+        && (!('pointsRedeemed' in changed) || !('pointsRedeemed' in d) || nonNeg(d.pointsRedeemed))
+        && (!('pointsDiscountAmount' in changed) || !('pointsDiscountAmount' in d) || nonNeg(d.pointsDiscountAmount))
+        && (!('pointsEarned' in changed) || !('pointsEarned' in d) || nonNeg(d.pointsEarned))
+        && (!('serviceChargeAmount' in changed) || nonNeg(d.serviceChargeAmount))
+        && (!('taxAmount' in changed) || nonNeg(d.taxAmount))
+        && (!('netTotal' in changed) || nonNeg(d.netTotal))
+        && (!('paidAmount' in changed) || nonNeg(d.paidAmount))
+        && (!('dueAmount' in changed) || nonNeg(d.dueAmount))
+        && (!('cogsCost' in changed) || nonNeg(d.cogsCost))
+        && (!('status' in changed) || d.status in ['open', 'sent', 'completed', 'cancelled'])
+        && (!('paymentStatus' in changed) || d.paymentStatus in ['unpaid', 'partial', 'pending_verification', 'paid', 'credit'])
+        && (!('note' in changed) || !('note' in d) || str(d.note, 300))
+        && (!('isHeld' in changed) || !('isHeld' in d) || d.isHeld is bool)
+        && (!('heldAtMs' in changed) || !('heldAtMs' in d) || nonNeg(d.heldAtMs))
+        && (!('isCredit' in changed) || !('isCredit' in d) || d.isCredit is bool)
+        && (!('creditDueDate' in changed) || !('creditDueDate' in d) || str(d.creditDueDate, 20))
+        && (!('creditNote' in changed) || !('creditNote' in d) || str(d.creditNote, 240))
+        && (!('stockDeducted' in changed) || !('stockDeducted' in d) || d.stockDeducted is bool)
+        && (!('paidForTableNames' in changed) || !('paidForTableNames' in d) || str(d.paidForTableNames, 160))
+        && (!('voidReason' in changed) || !('voidReason' in d) || str(d.voidReason, 240))
+        && (!('voidedByEmail' in changed) || !('voidedByEmail' in d) || str(d.voidedByEmail, 160))
+        && (!('voidedAtMs' in changed) || !('voidedAtMs' in d) || nonNeg(d.voidedAtMs))
+        && d.updatedAt is timestamp;
+    }
+
+    function isValidPromotion(d) {
+      return d.keys().hasAll(['branchId', 'name', 'nameLo', 'type', 'value', 'applyPos', 'applyOnline', 'isActive', 'usageCount', 'createdAt', 'updatedAt'])
+        && d.keys().hasOnly(['branchId', 'name', 'nameLo', 'description', 'type', 'code', 'value', 'minOrderAmount', 'maxDiscountAmount', 'buyQty', 'getQty', 'comboPrice', 'targetProductIds', 'targetCategoryIds', 'startDate', 'endDate', 'startTime', 'endTime', 'applyPos', 'applyOnline', 'isActive', 'usageCount', 'createdAt', 'updatedAt'])
+        && isValidId(d.branchId) && d.branchId.size() <= 64
+        && nonEmptyStr(d.name, 120)
+        && nonEmptyStr(d.nameLo, 120)
+        && (!('description' in d) || str(d.description, 300))
+        && d.type in ['percent_off', 'fixed_off', 'buy_x_get_y', 'combo']
+        && (!('code' in d) || str(d.code, 40))
+        && nonNeg(d.value)
+        && (!('minOrderAmount' in d) || nonNeg(d.minOrderAmount))
+        && (!('maxDiscountAmount' in d) || nonNeg(d.maxDiscountAmount))
+        && (!('buyQty' in d) || (num(d.buyQty) && d.buyQty >= 1 && d.buyQty <= 50))
+        && (!('getQty' in d) || (num(d.getQty) && d.getQty >= 1 && d.getQty <= 50))
+        && (!('comboPrice' in d) || nonNeg(d.comboPrice))
+        && (!('targetProductIds' in d) || boundedList(d.targetProductIds, 40))
+        && (!('targetCategoryIds' in d) || boundedList(d.targetCategoryIds, 20))
+        && (!('startDate' in d) || str(d.startDate, 20))
+        && (!('endDate' in d) || str(d.endDate, 20))
+        && (!('startTime' in d) || str(d.startTime, 10))
+        && (!('endTime' in d) || str(d.endTime, 10))
+        && d.applyPos is bool
+        && d.applyOnline is bool
+        && d.isActive is bool
+        && nonNeg(d.usageCount)
+        && d.createdAt is timestamp
+        && d.updatedAt is timestamp;
+    }
+
+    function isValidOnlineOrder(d) {
+      return d.keys().hasAll(['orderNumber', 'branchId', 'orderType', 'customerName', 'customerPhone', 'items', 'currency', 'exchangeRatesSnapshot', 'subtotal', 'netTotal', 'paymentMethod', 'paymentStatus', 'status', 'createdAt', 'updatedAt'])
+        && d.keys().hasOnly(['orderNumber', 'branchId', 'orderType', 'customerName', 'customerPhone', 'deliveryAddress', 'note', 'items', 'currency', 'exchangeRatesSnapshot', 'subtotal', 'promoCode', 'promoName', 'promoDiscountAmount', 'netTotal', 'paymentMethod', 'paymentReference', 'paymentStatus', 'status', 'linkedOrderId', 'posOpened', 'handedOver', 'billingStarted', 'createdAt', 'updatedAt'])
+        && nonEmptyStr(d.orderNumber, 40)
+        && isValidId(d.branchId) && d.branchId.size() <= 64
+        && d.orderType in ['pickup', 'delivery']
+        && nonEmptyStr(d.customerName, 120)
+        && nonEmptyStr(d.customerPhone, 40) && d.customerPhone.size() >= 4
+        && (!('deliveryAddress' in d) || str(d.deliveryAddress, 240))
+        && (!('promoCode' in d) || str(d.promoCode, 40))
+        && (!('promoName' in d) || str(d.promoName, 120))
+        && (!('promoDiscountAmount' in d) || nonNeg(d.promoDiscountAmount))
+        && (!('note' in d) || str(d.note, 300))
+        && boundedList(d.items, 50) && d.items.size() > 0 && d.items[0] is map
+        && d.currency in ['LAK', 'THB', 'USD']
+        && d.exchangeRatesSnapshot is map
+        && nonNeg(d.subtotal)
+        && nonNeg(d.netTotal)
+        && d.paymentMethod in ['cash', 'bank_transfer', 'qr']
+        && (!('paymentReference' in d) || str(d.paymentReference, 120))
+        && d.paymentStatus in ['unpaid', 'pending_verification', 'verified']
+        && d.status in ['received', 'confirmed', 'preparing', 'ready', 'delivering', 'completed', 'cancelled']
+        && (!('linkedOrderId' in d) || str(d.linkedOrderId, 64))
+        && (!('posOpened' in d) || d.posOpened is bool)
+        && (!('handedOver' in d) || d.handedOver is bool)
+        && (!('billingStarted' in d) || d.billingStarted is bool)
+        && d.createdAt is timestamp
+        && d.updatedAt is timestamp;
+    }
+
+    function isValidKitchenTicket(d) {
+      return d.keys().hasAll(['ticketNumber', 'branchId', 'orderId', 'orderNumber', 'source', 'tableName', 'station', 'items', 'status', 'printed', 'createdAt', 'updatedAt'])
+        && d.keys().hasOnly(['ticketNumber', 'branchId', 'orderId', 'orderNumber', 'source', 'orderType', 'tableName', 'customerName', 'customerPhone', 'station', 'items', 'status', 'printed', 'createdAt', 'updatedAt'])
+        && nonEmptyStr(d.ticketNumber, 40)
+        && isValidId(d.branchId) && d.branchId.size() <= 64
+        && isValidId(d.orderId) && d.orderId.size() <= 64
+        && nonEmptyStr(d.orderNumber, 40)
+        && d.source in ['pos', 'online']
+        && (!('orderType' in d) || d.orderType in ['dine_in', 'takeaway', 'delivery', 'pickup'])
+        && nonEmptyStr(d.tableName, 80)
+        && (!('customerName' in d) || str(d.customerName, 120))
+        && (!('customerPhone' in d) || str(d.customerPhone, 40))
+        && d.station in ['kitchen', 'bar', 'dessert']
+        && boundedList(d.items, 80) && d.items.size() > 0 && d.items[0] is map
+        && d.status in ['pending', 'preparing', 'ready', 'served']
+        && d.printed is bool
+        && d.createdAt is timestamp
+        && d.updatedAt is timestamp;
+    }
+
+    function isValidPayment(d) {
+      return d.keys().hasAll(['branchId', 'orderId', 'orderNumber', 'accountId', 'method', 'currency', 'amount', 'exchangeRate', 'baseAmount', 'status', 'createdByUid', 'createdAt', 'updatedAt'])
+        && d.keys().hasOnly(['branchId', 'orderId', 'orderNumber', 'accountId', 'method', 'currency', 'amount', 'exchangeRate', 'baseAmount', 'cashTendered', 'changeAmount', 'reference', 'status', 'createdByUid', 'createdAt', 'updatedAt'])
+        && isValidId(d.branchId) && d.branchId.size() <= 64
+        && isValidId(d.orderId) && d.orderId.size() <= 64
+        && nonEmptyStr(d.orderNumber, 40)
+        && isValidId(d.accountId) && d.accountId.size() <= 64
+        && d.method in ['cash', 'bank_transfer', 'qr']
+        && d.currency in ['LAK', 'THB', 'USD']
+        && nonNeg(d.amount)
+        && num(d.exchangeRate) && d.exchangeRate > 0
+        && nonNeg(d.baseAmount)
+        && (!('cashTendered' in d) || nonNeg(d.cashTendered))
+        && (!('changeAmount' in d) || nonNeg(d.changeAmount))
+        && (!('reference' in d) || str(d.reference, 120))
+        && d.status in ['pending_verification', 'verified', 'refunded']
+        && isValidId(d.createdByUid)
+        && d.createdAt is timestamp
+        && d.updatedAt is timestamp;
+    }
+
+    function isValidAccount(d) {
+      return d.keys().hasAll(['branchId', 'name', 'nameLo', 'type', 'currency', 'balance', 'createdAt', 'updatedAt'])
+        && d.keys().hasOnly(['branchId', 'name', 'nameLo', 'type', 'currency', 'openingBalance', 'balance', 'createdAt', 'updatedAt'])
+        && isValidId(d.branchId) && d.branchId.size() <= 64
+        && nonEmptyStr(d.name, 100)
+        && nonEmptyStr(d.nameLo, 100)
+        && d.type in ['cash_drawer', 'bank', 'qr', 'petty_cash']
+        && d.currency in ['LAK', 'THB', 'USD']
+        && (!('openingBalance' in d) || num(d.openingBalance))
+        && num(d.balance)
+        && d.createdAt is timestamp
+        && d.updatedAt is timestamp;
+    }
+
+    function isValidCashShift(d) {
+      return d.keys().hasAll(['branchId', 'accountId', 'openedByUid', 'openedByName', 'openingFloat', 'expectedCash', 'status', 'openedAt', 'updatedAt'])
+        && d.keys().hasOnly(['branchId', 'accountId', 'shiftDate', 'openedByUid', 'openedByName', 'closedByUid', 'closedByName', 'openingFloat', 'expectedCash', 'countedCash', 'variance', 'status', 'openedAt', 'closedAt', 'updatedAt'])
+        && isValidId(d.branchId) && d.branchId.size() <= 64
+        && isValidId(d.accountId) && d.accountId.size() <= 64
+        && (!('shiftDate' in d) || str(d.shiftDate, 20))
+        && isValidId(d.openedByUid)
+        && nonEmptyStr(d.openedByName, 120)
+        && (!('closedByUid' in d) || str(d.closedByUid, 128))
+        && (!('closedByName' in d) || str(d.closedByName, 120))
+        && nonNeg(d.openingFloat)
+        && num(d.expectedCash)
+        && (!('countedCash' in d) || nonNeg(d.countedCash))
+        && (!('variance' in d) || num(d.variance))
+        && d.status in ['open', 'closed']
+        && d.openedAt is timestamp
+        && (!('closedAt' in d) || d.closedAt is timestamp)
+        && d.updatedAt is timestamp;
+    }
+
+    function isValidExpense(d) {
+      return d.keys().hasAll(['branchId', 'category', 'description', 'amount', 'currency', 'baseAmount', 'accountId', 'createdByUid', 'createdAt'])
+        && d.keys().hasOnly(['branchId', 'category', 'description', 'amount', 'currency', 'baseAmount', 'accountId', 'paidDate', 'paidByName', 'ingredientId', 'ingredientName', 'purchaseQty', 'purchaseUnit', 'createdByUid', 'createdAt'])
+        && isValidId(d.branchId) && d.branchId.size() <= 64
+        && d.category in ['ingredients', 'payroll', 'rent', 'electricity', 'water', 'internet', 'repair', 'marketing', 'other']
+        && nonEmptyStr(d.description, 240)
+        && nonNeg(d.amount) && d.amount > 0
+        && d.currency in ['LAK', 'THB', 'USD']
+        && nonNeg(d.baseAmount) && d.baseAmount > 0
+        && isValidId(d.accountId) && d.accountId.size() <= 64
+        && (!('paidDate' in d) || str(d.paidDate, 20))
+        && (!('paidByName' in d) || str(d.paidByName, 120))
+        && (!('ingredientId' in d) || str(d.ingredientId, 64))
+        && (!('ingredientName' in d) || str(d.ingredientName, 120))
+        && (!('purchaseQty' in d) || nonNeg(d.purchaseQty))
+        && (!('purchaseUnit' in d) || str(d.purchaseUnit, 20))
+        && isValidId(d.createdByUid)
+        && d.createdAt is timestamp;
+    }
+
+    function isValidEmployee(d) {
+      return d.keys().hasAll(['branchId', 'name', 'position', 'baseSalary', 'isActive', 'createdAt', 'updatedAt'])
+        && d.keys().hasOnly(['branchId', 'name', 'position', 'phone', 'email', 'photoUrl', 'role', 'allowLogin', 'baseSalary', 'isActive', 'createdAt', 'updatedAt'])
+        && isValidId(d.branchId) && d.branchId.size() <= 64
+        && nonEmptyStr(d.name, 120)
+        && nonEmptyStr(d.position, 80)
+        && (!('phone' in d) || str(d.phone, 40))
+        && (!('email' in d) || str(d.email, 160))
+        && (!('photoUrl' in d) || str(d.photoUrl, 120000))
+        && (!('role' in d) || d.role in ['owner', 'manager', 'cashier', 'kitchen', 'barista', 'store'])
+        && (!('allowLogin' in d) || d.allowLogin is bool)
+        && nonNeg(d.baseSalary)
+        && d.isActive is bool
+        && d.createdAt is timestamp
+        && d.updatedAt is timestamp;
+    }
+
+    function isValidMember(d) {
+      return d.keys().hasAll(['memberCode', 'branchId', 'name', 'phone', 'tier', 'points', 'lifetimePoints', 'totalSpent', 'visitCount', 'isActive', 'createdByUid', 'createdAt', 'updatedAt'])
+        && d.keys().hasOnly(['memberCode', 'branchId', 'name', 'phone', 'email', 'tier', 'points', 'lifetimePoints', 'totalSpent', 'visitCount', 'birthday', 'favoriteNote', 'isActive', 'lastVisitAtMs', 'createdByUid', 'createdAt', 'updatedAt'])
+        && nonEmptyStr(d.memberCode, 32)
+        && isValidId(d.branchId) && d.branchId.size() <= 64
+        && nonEmptyStr(d.name, 120)
+        && nonEmptyStr(d.phone, 40) && d.phone.size() >= 4
+        && (!('email' in d) || str(d.email, 160))
+        && d.tier in ['bronze', 'silver', 'gold', 'vip']
+        && nonNeg(d.points)
+        && nonNeg(d.lifetimePoints)
+        && nonNeg(d.totalSpent)
+        && nonNeg(d.visitCount)
+        && (!('birthday' in d) || str(d.birthday, 20))
+        && (!('favoriteNote' in d) || str(d.favoriteNote, 240))
+        && d.isActive is bool
+        && (!('lastVisitAtMs' in d) || nonNeg(d.lastVisitAtMs))
+        && isValidId(d.createdByUid)
+        && d.createdAt is timestamp
+        && d.updatedAt is timestamp;
+    }
+
+    function isValidMemberUpdate(d) {
+      return (!('memberCode' in d) || nonEmptyStr(d.memberCode, 32))
+        && (!('branchId' in d) || (isValidId(d.branchId) && d.branchId.size() <= 64))
+        && (!('name' in d) || nonEmptyStr(d.name, 120))
+        && (
+          ('phone' in d.diff(existing()).affectedKeys())
+            ? (nonEmptyStr(d.phone, 40) && d.phone.size() >= 4)
+            : (!('phone' in d) || d.phone == null || str(d.phone, 40))
+        )
+        && (!('email' in d) || d.email == null || str(d.email, 160))
+        && (!('tier' in d) || d.tier in ['bronze', 'silver', 'gold', 'vip'])
+        && (!('points' in d) || nonNeg(d.points))
+        && (!('lifetimePoints' in d) || nonNeg(d.lifetimePoints))
+        && (!('totalSpent' in d) || nonNeg(d.totalSpent))
+        && (!('visitCount' in d) || nonNeg(d.visitCount))
+        && (!('birthday' in d) || d.birthday == null || str(d.birthday, 20))
+        && (!('favoriteNote' in d) || d.favoriteNote == null || str(d.favoriteNote, 240))
+        && (!('isActive' in d) || d.isActive is bool)
+        && (!('lastVisitAtMs' in d) || d.lastVisitAtMs == null || nonNeg(d.lastVisitAtMs))
+        && d.updatedAt is timestamp;
+    }
+
+    function isValidPointTransaction(d) {
+      return d.keys().hasAll(['branchId', 'memberId', 'memberName', 'type', 'pointsDelta', 'balanceAfter', 'createdByUid', 'createdAt'])
+        && d.keys().hasOnly(['branchId', 'memberId', 'memberName', 'type', 'pointsDelta', 'balanceAfter', 'orderId', 'orderNumber', 'note', 'createdByUid', 'createdAt'])
+        && isValidId(d.branchId) && d.branchId.size() <= 64
+        && isValidId(d.memberId) && d.memberId.size() <= 64
+        && nonEmptyStr(d.memberName, 120)
+        && d.type in ['earn', 'redeem', 'bonus', 'adjust']
+        && num(d.pointsDelta)
+        && nonNeg(d.balanceAfter)
+        && (!('orderId' in d) || str(d.orderId, 64))
+        && (!('orderNumber' in d) || str(d.orderNumber, 40))
+        && (!('note' in d) || str(d.note, 240))
+        && isValidId(d.createdByUid)
+        && d.createdAt is timestamp;
+    }
+
+    function isValidAuditLog(d) {
+      return d.keys().hasAll(['branchId', 'actorUid', 'actorEmail', 'action', 'entityType', 'entityId', 'details', 'createdAt'])
+        && d.keys().hasOnly(['branchId', 'actorUid', 'actorEmail', 'action', 'entityType', 'entityId', 'details', 'createdAt'])
+        && isValidId(d.branchId) && d.branchId.size() <= 64
+        && isValidId(d.actorUid)
+        && nonEmptyStr(d.actorEmail, 160)
+        && nonEmptyStr(d.action, 80)
+        && nonEmptyStr(d.entityType, 60)
+        && nonEmptyStr(d.entityId, 80)
+        && nonEmptyStr(d.details, 500)
+        && d.createdAt is timestamp;
+    }
+
+    function isValidCustomerDisplay(d) {
+      return d.keys().hasAll(['branchId', 'stage', 'items', 'currency', 'displayCurrency', 'subtotal', 'manualDiscount', 'memberDiscount', 'promoDiscount', 'pointsDiscount', 'serviceAmt', 'taxAmt', 'netTotal', 'updatedAtMs', 'updatedByUid', 'updatedAt'])
+        && d.keys().hasOnly(['branchId', 'stage', 'orderNumber', 'orderType', 'tableLabel', 'guestCount', 'memberName', 'memberTier', 'items', 'currency', 'displayCurrency', 'subtotal', 'manualDiscount', 'memberDiscount', 'promoDiscount', 'promoName', 'pointsRedeemed', 'pointsDiscount', 'serviceAmt', 'taxAmt', 'netTotal', 'extraTablesDueBase', 'combinedNetDueBase', 'payMethod', 'payCurrency', 'dueInPayCurrency', 'cashTendered', 'changeAmt', 'payIsCredit', 'creditDeposit', 'payAccountName', 'paidAmountBase', 'pointsEarned', 'updatedAtMs', 'updatedByUid', 'updatedAt'])
+        && isValidId(d.branchId) && d.branchId.size() <= 64
+        && d.stage in ['idle', 'ordering', 'paying', 'paid']
+        && (!('orderNumber' in d) || str(d.orderNumber, 40))
+        && (!('orderType' in d) || d.orderType in ['dine_in', 'takeaway', 'delivery'])
+        && (!('tableLabel' in d) || str(d.tableLabel, 80))
+        && (!('guestCount' in d) || (num(d.guestCount) && d.guestCount >= 0 && d.guestCount <= 100))
+        && (!('memberName' in d) || str(d.memberName, 120))
+        && (!('memberTier' in d) || str(d.memberTier, 20))
+        && boundedList(d.items, 100) && (d.items.size() == 0 || d.items[0] is map)
+        && d.currency in ['LAK', 'THB', 'USD']
+        && d.displayCurrency in ['LAK', 'THB', 'USD']
+        && nonNeg(d.subtotal)
+        && nonNeg(d.manualDiscount)
+        && nonNeg(d.memberDiscount)
+        && nonNeg(d.promoDiscount)
+        && (!('promoName' in d) || str(d.promoName, 120))
+        && (!('pointsRedeemed' in d) || nonNeg(d.pointsRedeemed))
+        && nonNeg(d.pointsDiscount)
+        && nonNeg(d.serviceAmt)
+        && nonNeg(d.taxAmt)
+        && nonNeg(d.netTotal)
+        && (!('extraTablesDueBase' in d) || nonNeg(d.extraTablesDueBase))
+        && (!('combinedNetDueBase' in d) || nonNeg(d.combinedNetDueBase))
+        && (!('payMethod' in d) || d.payMethod in ['cash', 'qr', 'bank_transfer'])
+        && (!('payCurrency' in d) || d.payCurrency in ['LAK', 'THB', 'USD'])
+        && (!('dueInPayCurrency' in d) || nonNeg(d.dueInPayCurrency))
+        && (!('cashTendered' in d) || nonNeg(d.cashTendered))
+        && (!('changeAmt' in d) || nonNeg(d.changeAmt))
+        && (!('payIsCredit' in d) || d.payIsCredit is bool)
+        && (!('creditDeposit' in d) || nonNeg(d.creditDeposit))
+        && (!('payAccountName' in d) || str(d.payAccountName, 100))
+        && (!('paidAmountBase' in d) || nonNeg(d.paidAmountBase))
+        && (!('pointsEarned' in d) || nonNeg(d.pointsEarned))
+        && nonNeg(d.updatedAtMs)
+        && isValidId(d.updatedByUid)
+        && d.updatedAt is timestamp;
+    }
+
+    // ---------------------------------------------------------
+    // Single-Lookup Collection Authorization Helpers (<= 2 DB calls)
+    // ---------------------------------------------------------
+    function canUpdateSettingsDoc(u) {
+      return isOwnerDoc(u) || (
+        hasPermInDoc(u, 'settings', 'edit') &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['businessName', 'businessNameLo', 'tagline', 'taglineLo', 'heroSubtitle', 'heroSubtitleLo', 'heroImageUrl', 'receiptFooter', 'loyaltyConfig', 'updatedByUid', 'updatedAt'])
+      );
+    }
+    function canUpdateBranchDoc(u) {
+      return isOwnerDoc(u) || (
+        hasPermInDoc(u, 'settings', 'edit') &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['name', 'nameLo', 'address', 'phone', 'openHours', 'updatedAt'])
+      );
+    }
+    function canUpdateUserDoc(u, userId) {
+      return isOwnerDoc(u) || (
+        hasPermInDoc(u, 'settings', 'edit') &&
+        userId != request.auth.uid &&
+        existing().role != 'owner' &&
+        incoming().role != 'owner' &&
+        incoming().email == existing().email &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoUrl', 'role', 'branchId', 'isActive', 'permissions', 'updatedAt'])
+      );
+    }
+    function canCreateInviteDoc(u) {
+      return isOwnerDoc(u) || (hasPermInDoc(u, 'settings', 'edit') && incoming().role != 'owner');
+    }
+    function canUpdateInviteDoc(u) {
+      return isOwnerDoc(u) || (
+        hasPermInDoc(u, 'settings', 'edit') &&
+        incoming().role != 'owner' &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoUrl', 'role', 'branchId', 'isActive', 'permissions', 'updatedAt'])
+      );
+    }
+    function canDeleteInviteDoc(u) {
+      return isOwnerDoc(u) || (hasPermInDoc(u, 'settings', 'edit') && existing().role != 'owner');
+    }
+    function canUpdateCategoryDoc(u) {
+      return isOwnerDoc(u) || (
+        hasPermInDoc(u, 'menu', 'edit') &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['name', 'nameLo', 'sortOrder', 'isActive', 'updatedAt'])
+      );
+    }
+    function canUpdateModifierGroupDoc(u) {
+      return isOwnerDoc(u) || (
+        hasPermInDoc(u, 'menu', 'edit') &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['name', 'nameLo', 'required', 'multiSelect', 'options', 'updatedAt'])
+      );
+    }
+    function canUpdateProductDoc(u) {
+      return isOwnerDoc(u) ||
+        (hasPermInDoc(u, 'menu', 'edit') && incoming().diff(existing()).affectedKeys().hasOnly(['sku', 'name', 'nameLo', 'description', 'descriptionLo', 'categoryId', 'station', 'price', 'cost', 'prepMinutes', 'imageUrl', 'modifierGroupIds', 'branchOverrides', 'showOnline', 'isActive', 'updatedAt'])) ||
+        (hasPermInDoc(u, 'recipes', 'edit') && incoming().diff(existing()).affectedKeys().hasOnly(['cost', 'prepMinutes', 'updatedAt']));
+    }
+    function canReadRecipeDoc(u) {
+      return isOwnerDoc(u) || hasPermInDoc(u, 'recipes', 'view') || hasPermInDoc(u, 'pos', 'view') || hasPermInDoc(u, 'kds', 'view');
+    }
+    function canCreateRecipeDoc(u) {
+      return isOwnerDoc(u) || hasPermInDoc(u, 'recipes', 'edit') || hasPermInDoc(u, 'recipes', 'create') || hasPermInDoc(u, 'menu', 'edit') || hasPermInDoc(u, 'menu', 'create');
+    }
+    function canUpdateRecipeDoc(u) {
+      return isOwnerDoc(u) || (
+        hasPermInDoc(u, 'recipes', 'edit') &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['prepMinutes', 'servingVessel', 'servingVesselLo', 'yieldLabel', 'yieldLabelLo', 'variants', 'ingredients', 'steps', 'garnishNote', 'garnishNoteLo', 'allergens', 'totalCost', 'note', 'updatedAt'])
+      );
+    }
+    function canReadIngredientDoc(u) {
+      return isOwnerDoc(u) || hasPermInDoc(u, 'inventory', 'view') || hasPermInDoc(u, 'recipes', 'view') || hasPermInDoc(u, 'pos', 'view') || hasPermInDoc(u, 'kds', 'view') || hasPermInDoc(u, 'dashboard', 'view') || hasPermInDoc(u, 'finance', 'view');
+    }
+    function canCreateIngredientDoc(u) {
+      return isOwnerDoc(u) || hasPermInDoc(u, 'inventory', 'edit') || hasPermInDoc(u, 'inventory', 'create');
+    }
+    function canUpdateIngredientDoc(u) {
+      return isOwnerDoc(u) ||
+        (hasPermInDoc(u, 'inventory', 'edit') && incoming().diff(existing()).affectedKeys().hasOnly(['sku', 'name', 'nameLo', 'category', 'baseUnit', 'purchaseUnit', 'conversionFactor', 'minStock', 'wacCostPerBaseUnit', 'branchStocks', 'kitchenStatus', 'updatedAt'])) ||
+        (hasPermInDoc(u, 'finance', 'create') && incoming().diff(existing()).affectedKeys().hasOnly(['branchStocks', 'kitchenStatus', 'wacCostPerBaseUnit', 'updatedAt'])) ||
+        ((hasPermInDoc(u, 'pos', 'edit') || hasPermInDoc(u, 'pos', 'create') || hasPermInDoc(u, 'pos', 'delete') || hasPermInDoc(u, 'finance', 'delete')) && incoming().diff(existing()).affectedKeys().hasOnly(['branchStocks', 'kitchenStatus', 'updatedAt'])) ||
+        (hasPermInDoc(u, 'kds', 'edit') && incoming().diff(existing()).affectedKeys().hasOnly(['kitchenStatus', 'updatedAt']));
+    }
+    function canReadStockTxDoc(u) {
+      return canAccessBranchDoc(u, existing().branchId) && (isOwnerDoc(u) || hasPermInDoc(u, 'inventory', 'view') || hasPermInDoc(u, 'finance', 'view') || hasPermInDoc(u, 'dashboard', 'view'));
+    }
+    function canCreateStockTxDoc(u) {
+      return canAccessBranchDoc(u, incoming().branchId) && (isOwnerDoc(u) || hasPermInDoc(u, 'inventory', 'edit') || hasPermInDoc(u, 'inventory', 'create') || hasPermInDoc(u, 'finance', 'create') || hasPermInDoc(u, 'pos', 'edit') || hasPermInDoc(u, 'pos', 'create') || hasPermInDoc(u, 'pos', 'delete') || hasPermInDoc(u, 'finance', 'delete'));
+    }
+    function canReadTableDoc(u) {
+      return canAccessBranchDoc(u, existing().branchId) && (isOwnerDoc(u) || hasPermInDoc(u, 'tables', 'view') || hasPermInDoc(u, 'pos', 'view'));
+    }
+    function canCreateTableDoc(u) {
+      return canAccessBranchDoc(u, incoming().branchId) && (isOwnerDoc(u) || hasPermInDoc(u, 'tables', 'edit') || hasPermInDoc(u, 'tables', 'create'));
+    }
+    function canUpdateTableDoc(u) {
+      return canAccessBranchDoc(u, existing().branchId) && (
+        (isOwnerDoc(u) && incoming().diff(existing()).affectedKeys().hasOnly(['code', 'name', 'nameLo', 'zone', 'zoneLo', 'seats', 'actualGuests', 'occupiedAtMs', 'status', 'currentOrderId', 'reservation', 'updatedAt'])) ||
+        (hasPermInDoc(u, 'tables', 'edit') && incoming().diff(existing()).affectedKeys().hasOnly(['code', 'name', 'nameLo', 'zone', 'zoneLo', 'seats', 'actualGuests', 'occupiedAtMs', 'status', 'currentOrderId', 'reservation', 'updatedAt'])) ||
+        ((hasPermInDoc(u, 'pos', 'create') || hasPermInDoc(u, 'pos', 'edit') || hasPermInDoc(u, 'pos', 'delete') || hasPermInDoc(u, 'finance', 'edit') || hasPermInDoc(u, 'online_orders', 'edit')) && incoming().diff(existing()).affectedKeys().hasOnly(['actualGuests', 'occupiedAtMs', 'status', 'currentOrderId', 'reservation', 'updatedAt']))
+      );
+    }
+    function canDeleteTableDoc(u) {
+      return isOwnerDoc(u) || (hasPermInDoc(u, 'tables', 'delete') && canAccessBranchDoc(u, existing().branchId));
+    }
+    function canCreatePublicTableDoc(u) {
+      return isOwnerDoc(u) || hasPermInDoc(u, 'tables', 'edit') || hasPermInDoc(u, 'tables', 'create') || hasPermInDoc(u, 'pos', 'create');
+    }
+    function canUpdatePublicTableDoc(u) {
+      return (isOwnerDoc(u) && incoming().diff(existing()).affectedKeys().hasOnly(['code', 'name', 'nameLo', 'zone', 'zoneLo', 'seats', 'status', 'updatedAt'])) ||
+        (hasPermInDoc(u, 'tables', 'edit') && incoming().diff(existing()).affectedKeys().hasOnly(['code', 'name', 'nameLo', 'zone', 'zoneLo', 'seats', 'status', 'updatedAt'])) ||
+        ((hasPermInDoc(u, 'pos', 'create') || hasPermInDoc(u, 'pos', 'edit') || hasPermInDoc(u, 'pos', 'delete') || hasPermInDoc(u, 'finance', 'edit') || hasPermInDoc(u, 'online_orders', 'edit')) && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']));
+    }
+    function canListReservationDoc(u) {
+      return canAccessBranchDoc(u, existing().branchId) && (isOwnerDoc(u) || hasPermInDoc(u, 'tables', 'view') || hasPermInDoc(u, 'pos', 'view') || hasPermInDoc(u, 'online_orders', 'view'));
+    }
+    function canUpdateReservationDoc(u) {
+      return canAccessBranchDoc(u, existing().branchId) && (
+        isOwnerDoc(u) ||
+        ((hasPermInDoc(u, 'tables', 'edit') || hasPermInDoc(u, 'pos', 'edit') || hasPermInDoc(u, 'pos', 'create') || hasPermInDoc(u, 'online_orders', 'edit')) && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'linkedOrderId', 'tableId', 'tableCode', 'tableName', 'zone', 'guestName', 'guestPhone', 'date', 'time', 'guests', 'note', 'updatedAt']))
+      );
+    }
+    function canUpdatePublicSlotDoc(u) {
+      return isOwnerDoc(u) ||
+        ((hasPermInDoc(u, 'tables', 'edit') || hasPermInDoc(u, 'pos', 'edit') || hasPermInDoc(u, 'pos', 'create') || hasPermInDoc(u, 'online_orders', 'edit')) && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'date', 'time', 'guests', 'updatedAt']));
+    }
+    function canReadOrderDoc(u) {
+      return canAccessBranchDoc(u, existing().branchId) && (isOwnerDoc(u) || hasPermInDoc(u, 'pos', 'view') || hasPermInDoc(u, 'dashboard', 'view') || hasPermInDoc(u, 'finance', 'view'));
+    }
+    function canCreateOrderDoc(u) {
+      return canAccessBranchDoc(u, incoming().branchId) && (isOwnerDoc(u) || hasPermInDoc(u, 'pos', 'create') || hasPermInDoc(u, 'pos', 'edit') || hasPermInDoc(u, 'online_orders', 'edit') || hasPermInDoc(u, 'tables', 'edit'));
+    }
+    function canUpdateOrderDoc(u) {
+      return canAccessBranchDoc(u, existing().branchId) && (
+        (
+          isOwnerDoc(u) &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['orderType', 'tableId', 'tableName', 'guestCount', 'memberId', 'memberName', 'memberTier', 'customerName', 'customerPhone', 'deliveryAddress', 'items', 'currency', 'subtotal', 'discountAmount', 'memberDiscountAmount', 'promoId', 'promoName', 'promoCode', 'promoDiscountAmount', 'pointsRedeemed', 'pointsDiscountAmount', 'pointsEarned', 'serviceChargeAmount', 'taxAmount', 'netTotal', 'paidAmount', 'dueAmount', 'cogsCost', 'status', 'paymentStatus', 'note', 'isHeld', 'heldAtMs', 'isCredit', 'creditDueDate', 'creditNote', 'stockDeducted', 'paidForTableNames', 'voidReason', 'voidedByEmail', 'voidedAtMs', 'updatedAt'])
+        ) ||
+        (
+          (hasPermInDoc(u, 'pos', 'edit') || hasPermInDoc(u, 'pos', 'create') || hasPermInDoc(u, 'finance', 'edit') || hasPermInDoc(u, 'online_orders', 'edit')) &&
+          existing().status != 'completed' &&
+          existing().status != 'cancelled' &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['orderType', 'tableId', 'tableName', 'guestCount', 'memberId', 'memberName', 'memberTier', 'customerName', 'customerPhone', 'deliveryAddress', 'items', 'currency', 'subtotal', 'discountAmount', 'memberDiscountAmount', 'promoId', 'promoName', 'promoCode', 'promoDiscountAmount', 'pointsRedeemed', 'pointsDiscountAmount', 'pointsEarned', 'serviceChargeAmount', 'taxAmount', 'netTotal', 'paidAmount', 'dueAmount', 'cogsCost', 'status', 'paymentStatus', 'note', 'isHeld', 'heldAtMs', 'isCredit', 'creditDueDate', 'creditNote', 'stockDeducted', 'paidForTableNames', 'voidReason', 'voidedByEmail', 'voidedAtMs', 'updatedAt'])
+        ) ||
+        (
+          (hasPermInDoc(u, 'finance', 'edit') || hasPermInDoc(u, 'finance', 'create') || hasPermInDoc(u, 'pos', 'edit') || hasPermInDoc(u, 'pos', 'create')) &&
+          existing().status == 'completed' &&
+          existing().paymentStatus in ['credit', 'partial'] &&
+          existing().dueAmount > 0 &&
+          incoming().status == 'completed' &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['paidAmount', 'dueAmount', 'paymentStatus', 'customerName', 'customerPhone', 'creditDueDate', 'creditNote', 'note', 'pointsEarned', 'updatedAt'])
+        ) ||
+        (
+          (hasPermInDoc(u, 'pos', 'delete') || hasPermInDoc(u, 'finance', 'delete') || hasPermInDoc(u, 'pos', 'edit')) &&
+          existing().status != 'cancelled' &&
+          incoming().status == 'cancelled' &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'voidReason', 'voidedByEmail', 'voidedAtMs', 'paidAmount', 'dueAmount', 'paymentStatus', 'stockDeducted', 'updatedAt'])
+        )
+      );
+    }
+    function canListOnlineOrderDoc(u) {
+      return canAccessBranchDoc(u, existing().branchId) && (isOwnerDoc(u) || hasPermInDoc(u, 'online_orders', 'view') || hasPermInDoc(u, 'pos', 'view') || hasPermInDoc(u, 'kds', 'view') || hasPermInDoc(u, 'dashboard', 'view'));
+    }
+    function canUpdateOnlineOrderDoc(u) {
+      return canAccessBranchDoc(u, existing().branchId) && (
+        isOwnerDoc(u) ||
+        ((hasPermInDoc(u, 'online_orders', 'edit') || hasPermInDoc(u, 'pos', 'edit') || hasPermInDoc(u, 'pos', 'create')) && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'paymentStatus', 'linkedOrderId', 'posOpened', 'handedOver', 'billingStarted', 'updatedAt'])) ||
+        (hasPermInDoc(u, 'kds', 'edit') && existing().status in ['confirmed', 'preparing', 'ready'] && incoming().status in ['preparing', 'ready'] && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']))
+      );
+    }
+    function canReadKitchenTicketDoc(u) {
+      return canAccessBranchDoc(u, existing().branchId) && (isOwnerDoc(u) || hasPermInDoc(u, 'kds', 'view') || hasPermInDoc(u, 'pos', 'view') || hasPermInDoc(u, 'online_orders', 'view'));
+    }
+    function canCreateKitchenTicketDoc(u) {
+      return canAccessBranchDoc(u, incoming().branchId) && (isOwnerDoc(u) || hasPermInDoc(u, 'pos', 'create') || hasPermInDoc(u, 'pos', 'edit') || hasPermInDoc(u, 'kds', 'create') || hasPermInDoc(u, 'online_orders', 'edit'));
+    }
+    function canUpdateKitchenTicketDoc(u) {
+      return canAccessBranchDoc(u, existing().branchId) && (
+        isOwnerDoc(u) ||
+        ((hasPermInDoc(u, 'kds', 'edit') || hasPermInDoc(u, 'pos', 'edit') || hasPermInDoc(u, 'pos', 'create') || hasPermInDoc(u, 'online_orders', 'edit')) && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'printed', 'tableName', 'updatedAt']))
+      );
+    }
+    function canReadFinancePosDoc(u) {
+      return canAccessBranchDoc(u, existing().branchId) && (isOwnerDoc(u) || hasPermInDoc(u, 'finance', 'view') || hasPermInDoc(u, 'pos', 'view'));
+    }
+    function canCreatePaymentDoc(u) {
+      return canAccessBranchDoc(u, incoming().branchId) && (isOwnerDoc(u) || hasPermInDoc(u, 'pos', 'create') || hasPermInDoc(u, 'pos', 'edit') || hasPermInDoc(u, 'finance', 'create') || hasPermInDoc(u, 'online_orders', 'edit'));
+    }
+    function canUpdatePaymentDoc(u) {
+      return canAccessBranchDoc(u, existing().branchId) && (
+        isOwnerDoc(u) ||
+        ((hasPermInDoc(u, 'finance', 'edit') || hasPermInDoc(u, 'finance', 'delete') || hasPermInDoc(u, 'pos', 'delete') || hasPermInDoc(u, 'pos', 'edit')) && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']))
+      );
+    }
+    function canManagePromotionDoc(u) {
+      return isOwnerDoc(u) || hasPermInDoc(u, 'menu', 'edit') || hasPermInDoc(u, 'menu', 'create') || hasPermInDoc(u, 'settings', 'edit');
+    }
+    function canUpdatePromotionDoc(u) {
+      return canManagePromotionDoc(u) || (
+        (hasPermInDoc(u, 'pos', 'create') || hasPermInDoc(u, 'pos', 'edit')) &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['usageCount', 'updatedAt'])
+      );
+    }
+    function canCreateAccountDoc(u) {
+      return canAccessBranchDoc(u, incoming().branchId) && (isOwnerDoc(u) || hasPermInDoc(u, 'finance', 'edit') || hasPermInDoc(u, 'finance', 'create'));
+    }
+    function canUpdateAccountDoc(u) {
+      return canAccessBranchDoc(u, existing().branchId) && (
+        isOwnerDoc(u) ||
+        (hasPermInDoc(u, 'finance', 'edit') && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'nameLo', 'type', 'openingBalance', 'balance', 'updatedAt'])) ||
+        ((hasPermInDoc(u, 'pos', 'create') || hasPermInDoc(u, 'pos', 'edit') || hasPermInDoc(u, 'finance', 'create') || hasPermInDoc(u, 'finance', 'delete') || hasPermInDoc(u, 'online_orders', 'edit')) && incoming().diff(existing()).affectedKeys().hasOnly(['balance', 'updatedAt']))
+      );
+    }
+    function canCreateShiftDoc(u) {
+      return canAccessBranchDoc(u, incoming().branchId) && (isOwnerDoc(u) || hasPermInDoc(u, 'finance', 'create') || hasPermInDoc(u, 'pos', 'create'));
+    }
+    function canUpdateShiftDoc(u) {
+      return canAccessBranchDoc(u, existing().branchId) && (
+        isOwnerDoc(u) ||
+        (hasPermInDoc(u, 'finance', 'edit') && incoming().diff(existing()).affectedKeys().hasOnly(['shiftDate', 'openedByName', 'openingFloat', 'expectedCash', 'countedCash', 'variance', 'status', 'closedByUid', 'closedByName', 'closedAt', 'updatedAt'])) ||
+        ((hasPermInDoc(u, 'pos', 'create') || hasPermInDoc(u, 'pos', 'edit')) && existing().status != 'closed' && incoming().diff(existing()).affectedKeys().hasOnly(['expectedCash', 'countedCash', 'variance', 'status', 'closedByUid', 'closedByName', 'closedAt', 'updatedAt'])) ||
+        ((hasPermInDoc(u, 'finance', 'create') || hasPermInDoc(u, 'finance', 'delete') || hasPermInDoc(u, 'online_orders', 'edit')) && existing().status != 'closed' && incoming().diff(existing()).affectedKeys().hasOnly(['expectedCash', 'updatedAt']))
+      );
+    }
+    function canDeleteShiftDoc(u) {
+      return isOwnerDoc(u) || (hasPermInDoc(u, 'finance', 'delete') && canAccessBranchDoc(u, existing().branchId));
+    }
+    function canReadExpenseDoc(u) {
+      return canAccessBranchDoc(u, existing().branchId) && (isOwnerDoc(u) || hasPermInDoc(u, 'finance', 'view') || hasPermInDoc(u, 'dashboard', 'view'));
+    }
+    function canCreateExpenseDoc(u) {
+      return canAccessBranchDoc(u, incoming().branchId) && (isOwnerDoc(u) || hasPermInDoc(u, 'finance', 'create'));
+    }
+    function canUpdateExpenseDoc(u) {
+      return canAccessBranchDoc(u, existing().branchId) && (
+        isOwnerDoc(u) ||
+        (hasPermInDoc(u, 'finance', 'edit') && incoming().diff(existing()).affectedKeys().hasOnly(['category', 'description', 'amount', 'currency', 'baseAmount', 'accountId', 'paidDate', 'paidByName']))
+      );
+    }
+    function canReadEmployeeDoc(u) {
+      return canAccessBranchDoc(u, existing().branchId) && hasPermDoc(u, 'employees', 'view');
+    }
+    function canCreateEmployeeDoc(u) {
+      return canAccessBranchDoc(u, incoming().branchId) && (isOwnerDoc(u) || hasPermInDoc(u, 'employees', 'edit') || hasPermInDoc(u, 'employees', 'create'));
+    }
+    function canUpdateEmployeeDoc(u) {
+      return canAccessBranchDoc(u, existing().branchId) && (
+        isOwnerDoc(u) ||
+        (hasPermInDoc(u, 'employees', 'edit') && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'position', 'phone', 'email', 'photoUrl', 'role', 'allowLogin', 'baseSalary', 'isActive', 'updatedAt']))
+      );
+    }
+    function canReadMemberDoc(u) {
+      return canAccessBranchDoc(u, 'branchId' in existing() ? existing().branchId : 'all') && (isOwnerDoc(u) || hasPermInDoc(u, 'members', 'view') || hasPermInDoc(u, 'pos', 'view'));
+    }
+    function canCreateMemberDoc(u) {
+      return canAccessBranchDoc(u, incoming().branchId) && (isOwnerDoc(u) || hasPermInDoc(u, 'members', 'create') || hasPermInDoc(u, 'members', 'edit') || hasPermInDoc(u, 'pos', 'create'));
+    }
+    function canUpdateMemberDoc(u) {
+      return canAccessBranchDoc(u, 'branchId' in existing() ? existing().branchId : 'all') && (
+        (isOwnerDoc(u) && incoming().diff(existing()).affectedKeys().hasOnly(['memberCode', 'branchId', 'name', 'phone', 'email', 'tier', 'points', 'lifetimePoints', 'totalSpent', 'visitCount', 'birthday', 'favoriteNote', 'isActive', 'lastVisitAtMs', 'updatedAt'])) ||
+        (hasPermInDoc(u, 'members', 'edit') && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'phone', 'email', 'tier', 'points', 'lifetimePoints', 'totalSpent', 'visitCount', 'birthday', 'favoriteNote', 'isActive', 'lastVisitAtMs', 'updatedAt'])) ||
+        ((hasPermInDoc(u, 'pos', 'create') || hasPermInDoc(u, 'pos', 'edit') || hasPermInDoc(u, 'finance', 'create') || hasPermInDoc(u, 'finance', 'edit')) && incoming().diff(existing()).affectedKeys().hasOnly(['tier', 'points', 'lifetimePoints', 'totalSpent', 'visitCount', 'lastVisitAtMs', 'updatedAt']))
+      );
+    }
+    function canReadPointTxDoc(u) {
+      return canAccessBranchDoc(u, existing().branchId) && (isOwnerDoc(u) || hasPermInDoc(u, 'members', 'view') || hasPermInDoc(u, 'pos', 'view'));
+    }
+    function canCreatePointTxDoc(u) {
+      return canAccessBranchDoc(u, incoming().branchId) && (isOwnerDoc(u) || hasPermInDoc(u, 'members', 'edit') || hasPermInDoc(u, 'members', 'create') || hasPermInDoc(u, 'pos', 'create') || hasPermInDoc(u, 'pos', 'edit') || hasPermInDoc(u, 'finance', 'create') || hasPermInDoc(u, 'finance', 'edit'));
+    }
+    function canUpdateCustomerDisplayDoc(u, branchId) {
+      return canAccessBranchDoc(u, branchId) && (isOwnerDoc(u) || hasPermInDoc(u, 'pos', 'create') || hasPermInDoc(u, 'pos', 'edit') || hasPermInDoc(u, 'online_orders', 'edit'));
+    }
+
+    // ---------------------------------------------------------
+    // Collection Match Blocks
+    // ---------------------------------------------------------
+    match /test/{docId} {
+      allow get: if docId == 'connection';
+    }
+
+    match /businessSettings/{settingId} {
+      allow get: if isValidId(settingId);
+      allow list: if true;
+      allow create: if isValidId(settingId) && isOwner() && isValidBusinessSettings(incoming())
+        && incoming().updatedByUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(settingId) && isValidBusinessSettings(incoming())
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedByUid == request.auth.uid
+        && incoming().updatedAt == request.time
+        && (isBootstrappedOwner() || (isVerified() && userDocExists() && canUpdateSettingsDoc(userDoc())));
+      allow delete: if isValidId(settingId) && isOwner();
+    }
+
+    match /branches/{branchId} {
+      allow get: if isValidId(branchId);
+      allow list: if true;
+      allow create: if isValidId(branchId) && isOwner() && isValidBranch(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(branchId) && isValidBranch(incoming())
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (isBootstrappedOwner() || (isVerified() && userDocExists() && canUpdateBranchDoc(userDoc())));
+      allow delete: if isValidId(branchId) && isOwner();
+    }
+
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isVerified() && (request.auth.uid == userId || hasPerm('settings', 'view'));
+      allow list: if hasPerm('settings', 'view');
+      allow create: if isValidId(userId) && isVerified() && isValidUser(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          isOwner() ||
+          (
+            request.auth.uid == userId &&
+            incoming().uid == request.auth.uid &&
+            incoming().email.lower() == request.auth.token.email.lower() &&
+            exists(/databases/$(database)/documents/staffInvites/$(emailKey(request.auth.token.email))) &&
+            matchesStaffInvite(get(/databases/$(database)/documents/staffInvites/$(emailKey(request.auth.token.email))).data)
+          )
+        );
+      allow update: if isValidId(userId) && isVerified() && isValidUser(incoming())
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isBootstrappedOwner() ||
+          (request.auth.uid == userId && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoUrl', 'updatedAt'])) ||
+          (userDocExists() && canUpdateUserDoc(userDoc(), userId))
+        );
+      allow delete: if isValidId(userId) && isOwner() && userId != request.auth.uid;
+    }
+
+    match /staffInvites/{inviteId} {
+      allow get: if isValidId(inviteId) && isVerified() && (('email' in request.auth.token && request.auth.token.email is string && inviteId == emailKey(request.auth.token.email)) || hasPerm('settings', 'view'));
+      allow list: if hasPerm('settings', 'view');
+      allow create: if isValidId(inviteId) && isValidStaffInvite(incoming())
+        && inviteId == emailKey(incoming().email)
+        && incoming().createdByUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (isBootstrappedOwner() || (isVerified() && userDocExists() && canCreateInviteDoc(userDoc())));
+      allow update: if isValidId(inviteId) && isValidStaffInvite(incoming())
+        && incoming().email == existing().email
+        && incoming().createdByUid == existing().createdByUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (isBootstrappedOwner() || (isVerified() && userDocExists() && canUpdateInviteDoc(userDoc())));
+      allow delete: if isValidId(inviteId) && (isBootstrappedOwner() || (isVerified() && userDocExists() && canDeleteInviteDoc(userDoc())));
+    }
+
+    match /categories/{categoryId} {
+      allow get: if isValidId(categoryId);
+      allow list: if true;
+      allow create: if isValidId(categoryId) && isValidCategory(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (isBootstrappedOwner() || (isVerified() && userDocExists() && (hasPermDoc(userDoc(), 'menu', 'edit') || hasPermInDoc(userDoc(), 'menu', 'create'))));
+      allow update: if isValidId(categoryId) && isValidCategory(incoming())
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (isBootstrappedOwner() || (isVerified() && userDocExists() && canUpdateCategoryDoc(userDoc())));
+      allow delete: if isValidId(categoryId) && hasPerm('menu', 'delete');
+    }
+
+    match /modifierGroups/{groupId} {
+      allow get: if isValidId(groupId);
+      allow list: if true;
+      allow create: if isValidId(groupId) && isValidModifierGroup(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (isBootstrappedOwner() || (isVerified() && userDocExists() && (hasPermDoc(userDoc(), 'menu', 'edit') || hasPermInDoc(userDoc(), 'menu', 'create'))));
+      allow update: if isValidId(groupId) && isValidModifierGroup(incoming())
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (isBootstrappedOwner() || (isVerified() && userDocExists() && canUpdateModifierGroupDoc(userDoc())));
+      allow delete: if isValidId(groupId) && hasPerm('menu', 'delete');
+    }
+
+    match /products/{productId} {
+      allow get: if isValidId(productId);
+      allow list: if true;
+      allow create: if isValidId(productId) && isValidProduct(incoming())
+        && existsAfter(/databases/$(database)/documents/categories/$(incoming().categoryId))
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (isBootstrappedOwner() || (isVerified() && userDocExists() && (hasPermDoc(userDoc(), 'menu', 'edit') || hasPermInDoc(userDoc(), 'menu', 'create'))));
+      allow update: if isValidId(productId) && isValidProduct(incoming())
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (isBootstrappedOwner() || (isVerified() && userDocExists() && canUpdateProductDoc(userDoc())));
+      allow delete: if isValidId(productId) && hasPerm('menu', 'delete');
+    }
+
+    match /recipes/{recipeId} {
+      allow get: if isValidId(recipeId) && (isBootstrappedOwner() || (isVerified() && userDocExists() && canReadRecipeDoc(userDoc())));
+      allow list: if isBootstrappedOwner() || (isVerified() && userDocExists() && canReadRecipeDoc(userDoc()));
+      allow create: if isValidId(recipeId) && isValidRecipeGuide(incoming())
+        && existsAfter(/databases/$(database)/documents/products/$(incoming().productId))
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (isBootstrappedOwner() || (isVerified() && userDocExists() && canCreateRecipeDoc(userDoc())));
+      allow update: if isValidId(recipeId) && isValidRecipeGuide(incoming())
+        && incoming().productId == existing().productId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (isBootstrappedOwner() || (isVerified() && userDocExists() && canUpdateRecipeDoc(userDoc())));
+      allow delete: if isValidId(recipeId) && isOwner();
+    }
+
+    match /ingredients/{ingredientId} {
+      allow get: if isValidId(ingredientId) && (isBootstrappedOwner() || (isVerified() && userDocExists() && canReadIngredientDoc(userDoc())));
+      allow list: if isBootstrappedOwner() || (isVerified() && userDocExists() && canReadIngredientDoc(userDoc()));
+      allow create: if isValidId(ingredientId) && isValidIngredient(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (isBootstrappedOwner() || (isVerified() && userDocExists() && canCreateIngredientDoc(userDoc())));
+      allow update: if isValidId(ingredientId) && isValidIngredient(incoming())
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (isBootstrappedOwner() || (isVerified() && userDocExists() && canUpdateIngredientDoc(userDoc())));
+      allow delete: if isValidId(ingredientId) && hasPerm('inventory', 'delete');
+    }
+
+    match /stockTransactions/{txId} {
+      allow get: if isValidId(txId) && (isBootstrappedOwner() || (isVerified() && userDocExists() && canReadStockTxDoc(userDoc())));
+      allow list: if isBootstrappedOwner() || (isVerified() && userDocExists() && canReadStockTxDoc(userDoc()));
+      allow create: if isValidId(txId) && isValidStockTransaction(incoming())
+        && existsAfter(/databases/$(database)/documents/ingredients/$(incoming().ingredientId))
+        && incoming().createdByUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && (isBootstrappedOwner() || (isVerified() && userDocExists() && canCreateStockTxDoc(userDoc())));
+      allow update: if false;
+      allow delete: if false;
+    }
+
+    match /tables/{tableId} {
+      allow get: if isValidId(tableId) && (isBootstrappedOwner() || (isVerified() && userDocExists() && canReadTableDoc(userDoc())));
+      allow list: if isBootstrappedOwner() || (isVerified() && userDocExists() && canReadTableDoc(userDoc()));
+      allow create: if isValidId(tableId) && isValidDiningTable(incoming())
+        && existsAfter(/databases/$(database)/documents/branches/$(incoming().branchId))
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (isBootstrappedOwner() || (isVerified() && userDocExists() && canCreateTableDoc(userDoc())));
+      allow update: if isValidId(tableId) && isValidDiningTableUpdate(incoming(), incoming().diff(existing()).affectedKeys())
+        && incoming().branchId == existing().branchId
+        && (!('createdAt' in existing()) || incoming().createdAt == existing().createdAt)
+        && incoming().updatedAt == request.time
+        && (
+          (isBootstrappedOwner() && incoming().diff(existing()).affectedKeys().hasOnly(['code', 'name', 'nameLo', 'zone', 'zoneLo', 'seats', 'actualGuests', 'occupiedAtMs', 'status', 'currentOrderId', 'reservation', 'updatedAt'])) ||
+          (isVerified() && userDocExists() && canUpdateTableDoc(userDoc()))
+        );
+      allow delete: if isValidId(tableId) && (isBootstrappedOwner() || (isVerified() && userDocExists() && canDeleteTableDoc(userDoc())));
+    }
+
+    match /publicTables/{tableId} {
+      allow get: if isValidId(tableId);
+      allow list: if true;
+      allow create: if isValidId(tableId) && isValidPublicTable(incoming())
+        && existsAfter(/databases/$(database)/documents/branches/$(incoming().branchId))
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (isBootstrappedOwner() || (isVerified() && userDocExists() && canCreatePublicTableDoc(userDoc())));
+      allow update: if isValidId(tableId) && isValidPublicTableUpdate(incoming(), incoming().diff(existing()).affectedKeys())
+        && incoming().branchId == existing().branchId
+        && (!('createdAt' in existing()) || incoming().createdAt == existing().createdAt)
+        && incoming().updatedAt == request.time
+        && (
+          (isBootstrappedOwner() && incoming().diff(existing()).affectedKeys().hasOnly(['code', 'name', 'nameLo', 'zone', 'zoneLo', 'seats', 'status', 'updatedAt'])) ||
+          (isVerified() && userDocExists() && canUpdatePublicTableDoc(userDoc()))
+        );
+      allow delete: if isValidId(tableId) && hasPerm('tables', 'delete');
+    }
+
+    match /tableReservations/{reservationId} {
+      allow get: if isValidId(reservationId);
+      allow list: if isBootstrappedOwner() || (isVerified() && userDocExists() && canListReservationDoc(userDoc()));
+      allow create: if isValidId(reservationId) && isValidTableReservation(incoming())
+        && exists(/databases/$(database)/documents/branches/$(incoming().branchId))
+        && exists(/databases/$(database)/documents/publicTables/$(incoming().tableId))
+        && existsAfter(/databases/$(database)/documents/publicTableSlots/$(reservationId))
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          incoming().status == 'pending' ||
+          hasPerm('tables', 'create')
+        );
+      allow update: if isValidId(reservationId) && isValidTableReservation(incoming())
+        && incoming().branchId == existing().branchId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (isBootstrappedOwner() || (isVerified() && userDocExists() && canUpdateReservationDoc(userDoc())));
+      allow delete: if isValidId(reservationId) && isOwner();
+    }
+
+    match /publicTableSlots/{slotId} {
+      allow get: if isValidId(slotId);
+      allow list: if true;
+      allow create: if isValidId(slotId) && isValidPublicTableSlot(incoming())
+        && exists(/databases/$(database)/documents/branches/$(incoming().branchId))
+        && exists(/databases/$(database)/documents/publicTables/$(incoming().tableId))
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (incoming().status == 'pending' || hasPerm('tables', 'create'));
+      allow update: if isValidId(slotId) && isValidPublicTableSlot(incoming())
+        && incoming().branchId == existing().branchId
+        && incoming().tableId == existing().tableId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (isBootstrappedOwner() || (isVerified() && userDocExists() && canUpdatePublicSlotDoc(userDoc())));
+      allow delete: if isValidId(slotId) && isOwner();
+    }
+
+    match /orders/{orderId} {
+      allow get: if isValidId(orderId) && (isBootstrappedOwner() || (isVerified() && userDocExists() && canReadOrderDoc(userDoc())));
+      allow list: if isBootstrappedOwner() || (isVerified() && userDocExists() && canReadOrderDoc(userDoc()));
+      allow create: if isValidId(orderId) && isValidOrder(incoming())
+        && exists(/databases/$(database)/documents/branches/$(incoming().branchId))
+        && incoming().createdByUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (isBootstrappedOwner() || (isVerified() && userDocExists() && canCreateOrderDoc(userDoc())));
+      allow update: if isValidId(orderId) && isValidOrderUpdate(incoming(), incoming().diff(existing()).affectedKeys())
+        && incoming().branchId == existing().branchId
+        && (!('createdByUid' in existing()) || incoming().createdByUid == existing().createdByUid)
+        && (!('createdAt' in existing()) || incoming().createdAt == existing().createdAt)
+        && incoming().updatedAt == request.time
+        && (
+          (isBootstrappedOwner() && incoming().diff(existing()).affectedKeys().hasOnly(['orderType', 'tableId', 'tableName', 'guestCount', 'memberId', 'memberName', 'memberTier', 'customerName', 'customerPhone', 'deliveryAddress', 'items', 'currency', 'subtotal', 'discountAmount', 'memberDiscountAmount', 'promoId', 'promoName', 'promoCode', 'promoDiscountAmount', 'pointsRedeemed', 'pointsDiscountAmount', 'pointsEarned', 'serviceChargeAmount', 'taxAmount', 'netTotal', 'paidAmount', 'dueAmount', 'cogsCost', 'status', 'paymentStatus', 'note', 'isHeld', 'heldAtMs', 'isCredit', 'creditDueDate', 'creditNote', 'stockDeducted', 'paidForTableNames', 'voidReason', 'voidedByEmail', 'voidedAtMs', 'updatedAt'])) ||
+          (isVerified() && userDocExists() && canUpdateOrderDoc(userDoc()))
+        );
+      allow delete: if isValidId(orderId) && isOwner();
+    }
+
+    match /onlineOrders/{orderId} {
+      allow get: if isValidId(orderId);
+      allow list: if isBootstrappedOwner() || (isVerified() && userDocExists() && canListOnlineOrderDoc(userDoc()));
+      allow create: if isValidId(orderId) && isValidOnlineOrder(incoming())
+        && exists(/databases/$(database)/documents/branches/$(incoming().branchId))
+        && incoming().status == 'received'
+        && incoming().paymentStatus in ['unpaid', 'pending_verification']
+        && !('linkedOrderId' in incoming())
+        && !('posOpened' in incoming())
+        && !('handedOver' in incoming())
+        && !('billingStarted' in incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(orderId) && isValidOnlineOrder(incoming())
+        && incoming().branchId == existing().branchId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (incoming().status != 'completed' || incoming().paymentStatus == 'verified')
+        && (isBootstrappedOwner() || (isVerified() && userDocExists() && canUpdateOnlineOrderDoc(userDoc())));
+      allow delete: if isValidId(orderId) && isOwner();
+    }
+
+    match /kitchenTickets/{ticketId} {
+      allow get: if isValidId(ticketId) && (isBootstrappedOwner() || (isVerified() && userDocExists() && canReadKitchenTicketDoc(userDoc())));
+      allow list: if isBootstrappedOwner() || (isVerified() && userDocExists() && canReadKitchenTicketDoc(userDoc()));
+      allow create: if isValidId(ticketId) && isValidKitchenTicket(incoming())
+        && exists(/databases/$(database)/documents/branches/$(incoming().branchId))
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (isBootstrappedOwner() || (isVerified() && userDocExists() && canCreateKitchenTicketDoc(userDoc())));
+      allow update: if isValidId(ticketId) && isValidKitchenTicket(incoming())
+        && incoming().branchId == existing().branchId
+        && incoming().orderId == existing().orderId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (isBootstrappedOwner() || (isVerified() && userDocExists() && canUpdateKitchenTicketDoc(userDoc())));
+      allow delete: if isValidId(ticketId) && isOwner();
+    }
+
+    match /payments/{paymentId} {
+      allow get: if isValidId(paymentId) && (isBootstrappedOwner() || (isVerified() && userDocExists() && canReadFinancePosDoc(userDoc())));
+      allow list: if isBootstrappedOwner() || (isVerified() && userDocExists() && canReadFinancePosDoc(userDoc()));
+      allow create: if isValidId(paymentId) && isValidPayment(incoming())
+        && exists(/databases/$(database)/documents/branches/$(incoming().branchId))
+        && incoming().createdByUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (isBootstrappedOwner() || (isVerified() && userDocExists() && canCreatePaymentDoc(userDoc())));
+      allow update: if isValidId(paymentId) && isValidPayment(incoming())
+        && incoming().branchId == existing().branchId
+        && incoming().orderId == existing().orderId
+        && incoming().createdByUid == existing().createdByUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (isBootstrappedOwner() || (isVerified() && userDocExists() && canUpdatePaymentDoc(userDoc())));
+      allow delete: if isValidId(paymentId) && isOwner();
+    }
+
+    match /accounts/{accountId} {
+      allow get: if isValidId(accountId) && (isBootstrappedOwner() || (isVerified() && userDocExists() && canReadFinancePosDoc(userDoc())));
+      allow list: if isBootstrappedOwner() || (isVerified() && userDocExists() && canReadFinancePosDoc(userDoc()));
+      allow create: if isValidId(accountId) && isValidAccount(incoming())
+        && existsAfter(/databases/$(database)/documents/branches/$(incoming().branchId))
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (isBootstrappedOwner() || (isVerified() && userDocExists() && canCreateAccountDoc(userDoc())));
+      allow update: if isValidId(accountId) && isValidAccount(incoming())
+        && incoming().branchId == existing().branchId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (isBootstrappedOwner() || (isVerified() && userDocExists() && canUpdateAccountDoc(userDoc())));
+      allow delete: if isValidId(accountId) && hasPerm('finance', 'delete');
+    }
+
+    match /cashShifts/{shiftId} {
+      allow get: if isValidId(shiftId) && (isBootstrappedOwner() || (isVerified() && userDocExists() && canReadFinancePosDoc(userDoc())));
+      allow list: if isBootstrappedOwner() || (isVerified() && userDocExists() && canReadFinancePosDoc(userDoc()));
+      allow create: if isValidId(shiftId) && isValidCashShift(incoming())
+        && exists(/databases/$(database)/documents/branches/$(incoming().branchId))
+        && incoming().openedByUid == request.auth.uid
+        && incoming().openedAt == request.time
+        && incoming().updatedAt == request.time
+        && (isBootstrappedOwner() || (isVerified() && userDocExists() && canCreateShiftDoc(userDoc())));
+      allow update: if isValidId(shiftId) && isValidCashShift(incoming())
+        && incoming().branchId == existing().branchId
+        && incoming().accountId == existing().accountId
+        && incoming().openedByUid == existing().openedByUid
+        && incoming().openedAt == existing().openedAt
+        && incoming().updatedAt == request.time
+        && (isBootstrappedOwner() || (isVerified() && userDocExists() && canUpdateShiftDoc(userDoc())));
+      allow delete: if isValidId(shiftId) && (isBootstrappedOwner() || (isVerified() && userDocExists() && canDeleteShiftDoc(userDoc())));
+    }
+
+    match /expenses/{expenseId} {
+      allow get: if isValidId(expenseId) && (isBootstrappedOwner() || (isVerified() && userDocExists() && canReadExpenseDoc(userDoc())));
+      allow list: if isBootstrappedOwner() || (isVerified() && userDocExists() && canReadExpenseDoc(userDoc()));
+      allow create: if isValidId(expenseId) && isValidExpense(incoming())
+        && exists(/databases/$(database)/documents/branches/$(incoming().branchId))
+        && incoming().createdByUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && (isBootstrappedOwner() || (isVerified() && userDocExists() && canCreateExpenseDoc(userDoc())));
+      allow update: if isValidId(expenseId) && isValidExpense(incoming())
+        && incoming().branchId == existing().branchId
+        && incoming().createdByUid == existing().createdByUid
+        && incoming().createdAt == existing().createdAt
+        && (isBootstrappedOwner() || (isVerified() && userDocExists() && canUpdateExpenseDoc(userDoc())));
+      allow delete: if isValidId(expenseId) && hasPerm('finance', 'delete');
+    }
+
+    match /employees/{employeeId} {
+      allow get: if isValidId(employeeId) && (isBootstrappedOwner() || (isVerified() && userDocExists() && canReadEmployeeDoc(userDoc())));
+      allow list: if isBootstrappedOwner() || (isVerified() && userDocExists() && canReadEmployeeDoc(userDoc()));
+      allow create: if isValidId(employeeId) && isValidEmployee(incoming())
+        && existsAfter(/databases/$(database)/documents/branches/$(incoming().branchId))
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (isBootstrappedOwner() || (isVerified() && userDocExists() && canCreateEmployeeDoc(userDoc())));
+      allow update: if isValidId(employeeId) && isValidEmployee(incoming())
+        && incoming().branchId == existing().branchId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (isBootstrappedOwner() || (isVerified() && userDocExists() && canUpdateEmployeeDoc(userDoc())));
+      allow delete: if isValidId(employeeId) && hasPerm('employees', 'delete');
+    }
+
+    match /members/{memberId} {
+      allow get: if isValidId(memberId) && (isBootstrappedOwner() || (isVerified() && userDocExists() && canReadMemberDoc(userDoc())));
+      allow list: if isBootstrappedOwner() || (isVerified() && userDocExists() && canReadMemberDoc(userDoc()));
+      allow create: if isValidId(memberId) && isValidMember(incoming())
+        && incoming().createdByUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (isBootstrappedOwner() || (isVerified() && userDocExists() && canCreateMemberDoc(userDoc())));
+      allow update: if isValidId(memberId) && isValidMemberUpdate(incoming())
+        && (!('createdByUid' in existing()) || incoming().createdByUid == existing().createdByUid)
+        && (!('createdAt' in existing()) || incoming().createdAt == existing().createdAt)
+        && incoming().updatedAt == request.time
+        && (
+          (isBootstrappedOwner() && incoming().diff(existing()).affectedKeys().hasOnly(['memberCode', 'branchId', 'name', 'phone', 'email', 'tier', 'points', 'lifetimePoints', 'totalSpent', 'visitCount', 'birthday', 'favoriteNote', 'isActive', 'lastVisitAtMs', 'updatedAt'])) ||
+          (isVerified() && userDocExists() && canUpdateMemberDoc(userDoc()))
+        );
+      allow delete: if isValidId(memberId) && isOwner();
+    }
+
+    match /pointTransactions/{txId} {
+      allow get: if isValidId(txId) && (isBootstrappedOwner() || (isVerified() && userDocExists() && canReadPointTxDoc(userDoc())));
+      allow list: if isBootstrappedOwner() || (isVerified() && userDocExists() && canReadPointTxDoc(userDoc()));
+      allow create: if isValidId(txId) && isValidPointTransaction(incoming())
+        && existsAfter(/databases/$(database)/documents/members/$(incoming().memberId))
+        && incoming().createdByUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && (isBootstrappedOwner() || (isVerified() && userDocExists() && canCreatePointTxDoc(userDoc())));
+      allow update: if false;
+      allow delete: if false;
+    }
+
+    match /promotions/{promoId} {
+      allow get: if isValidId(promoId);
+      allow list: if true;
+      allow create: if isValidId(promoId) && isValidPromotion(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (isBootstrappedOwner() || (isVerified() && userDocExists() && canManagePromotionDoc(userDoc())));
+      allow update: if isValidId(promoId) && isValidPromotion(incoming())
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (isBootstrappedOwner() || (isVerified() && userDocExists() && canUpdatePromotionDoc(userDoc())));
+      allow delete: if isValidId(promoId) && (isBootstrappedOwner() || (isVerified() && userDocExists() && canManagePromotionDoc(userDoc())));
+    }
+
+    match /auditLogs/{logId} {
+      allow get: if isValidId(logId) && hasPerm('settings', 'view');
+      allow list: if hasPerm('settings', 'view');
+      allow create: if isValidId(logId) && isActiveStaff() && isValidAuditLog(incoming())
+        && incoming().actorUid == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if false;
+    }
+
+    match /customerDisplays/{branchId} {
+      allow get: if isValidId(branchId);
+      allow list: if false;
+      allow create: if isValidId(branchId) && isValidCustomerDisplay(incoming())
+        && exists(/databases/$(database)/documents/branches/$(branchId))
+        && incoming().branchId == branchId
+        && incoming().updatedByUid == request.auth.uid
+        && incoming().updatedAt == request.time
+        && (isBootstrappedOwner() || (isVerified() && userDocExists() && canUpdateCustomerDisplayDoc(userDoc(), branchId)));
+      allow update: if isValidId(branchId) && isValidCustomerDisplay(incoming())
+        && incoming().branchId == existing().branchId
+        && incoming().branchId == branchId
+        && incoming().updatedByUid == request.auth.uid
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['branchId', 'stage', 'orderNumber', 'orderType', 'tableLabel', 'guestCount', 'memberName', 'memberTier', 'items', 'currency', 'displayCurrency', 'subtotal', 'manualDiscount', 'memberDiscount', 'promoDiscount', 'promoName', 'pointsRedeemed', 'pointsDiscount', 'serviceAmt', 'taxAmt', 'netTotal', 'extraTablesDueBase', 'combinedNetDueBase', 'payMethod', 'payCurrency', 'dueInPayCurrency', 'cashTendered', 'changeAmt', 'payIsCredit', 'creditDeposit', 'payAccountName', 'paidAmountBase', 'pointsEarned', 'updatedAtMs', 'updatedByUid', 'updatedAt'])
+        && (isBootstrappedOwner() || (isVerified() && userDocExists() && canUpdateCustomerDisplayDoc(userDoc(), branchId)));
+      allow delete: if isValidId(branchId) && isOwner();
+    }
+  }
+}

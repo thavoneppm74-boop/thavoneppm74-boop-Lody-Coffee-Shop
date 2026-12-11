@@ -1,0 +1,211 @@
+@import "tailwindcss";
+
+@layer base {
+  :root {
+    --font-sans: 'Noto Sans Lao', 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+    --font-display: 'Outfit', 'Noto Sans Lao', sans-serif;
+    --font-mono: 'JetBrains Mono', 'Noto Sans Lao', monospace;
+  }
+
+  body {
+    font-family: var(--font-sans);
+    background-color: #FAF7F2;
+    color: #1A241E;
+  }
+
+  h1, h2, h3, .font-display {
+    font-family: var(--font-display);
+  }
+}
+
+.font-lao {
+  font-family: 'Noto Sans Lao', 'Plus Jakarta Sans', sans-serif;
+}
+
+.font-mono-num {
+  font-family: 'JetBrains Mono', 'Noto Sans Lao', monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Hidden scrollbars for sleek mouse-wheel & touch scrollable bars/lists */
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+/* Subtle custom scrollbars */
+::-webkit-scrollbar {
+  width: 5px;
+  height: 0px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #D6CFC2;
+  border-radius: 3px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #B8AF9E;
+}
+
+html {
+  background-color: #FAF7F2;
+  overscroll-behavior: none;
+  overflow-x: clip;
+}
+
+body {
+  overscroll-behavior: none;
+  overflow-x: clip;
+  max-width: 100%;
+}
+
+/* Phone & Tablet ONLY: collapse sidebar into slide-out drawer by default; Desktop & Laptop keep sidebar visible with toggle */
+html[data-phone-shell="1"] .layout-sidebar {
+  display: none !important;
+}
+
+html[data-phone-shell="1"] .layout-mobile-menu-btn {
+  display: inline-flex !important;
+}
+
+html[data-phone-shell="1"] .layout-mobile-drawer {
+  display: flex !important;
+}
+
+html[data-phone-shell="1"] .layout-desktop-sidebar-toggle {
+  display: none !important;
+}
+
+/* Full laptop layout fallback scaling when browser/PWA/iframe ignores meta viewport width */
+html[data-laptop-scale="1"] {
+  zoom: var(--laptop-zoom, 1);
+  overflow-x: clip;
+}
+
+html[data-laptop-scale="1"] body {
+  width: 1366px;
+  min-width: 1366px;
+  max-width: 1366px;
+  min-height: calc(100vh / var(--laptop-zoom, 1));
+}
+
+/* Tablet / non-phone scaled views keep side-by-side POS split */
+html[data-laptop-scale="1"]:not([data-phone-only="1"]) .pos-split-grid {
+  grid-template-columns: repeat(12, minmax(0, 1fr)) !important;
+}
+
+html[data-laptop-scale="1"]:not([data-phone-only="1"]) .pos-catalog-col {
+  grid-column: span 8 / span 8 !important;
+}
+
+html[data-laptop-scale="1"]:not([data-phone-only="1"]) .pos-catalog-col-full {
+  grid-column: span 12 / span 12 !important;
+}
+
+html[data-laptop-scale="1"]:not([data-phone-only="1"]) .pos-bill-col {
+  display: block !important;
+  grid-column: span 4 / span 4 !important;
+}
+
+html[data-laptop-scale="1"] .pos-bill-grab {
+  display: none !important;
+}
+
+/* Phone ONLY: keep POS catalog full-width (6 items/row), show compact floating bill button, and pop up bill as a bounded centered modal */
+html[data-phone-only="1"] .pos-split-grid {
+  grid-template-columns: repeat(12, minmax(0, 1fr)) !important;
+}
+
+html[data-phone-only="1"] .pos-catalog-col,
+html[data-phone-only="1"] .pos-catalog-col-full {
+  grid-column: span 12 / span 12 !important;
+}
+
+html[data-phone-only="1"] .pos-bill-col:not(.pos-bill-open) {
+  display: none !important;
+}
+
+html[data-phone-only="1"] .pos-bill-col.pos-bill-open {
+  display: flex !important;
+  position: fixed !important;
+  inset: 0 !important;
+  z-index: 40 !important;
+  background-color: rgba(0, 0, 0, 0.45) !important;
+  align-items: center !important;
+  justify-content: center !important;
+  padding: 1rem !important;
+}
+
+html[data-phone-only="1"] .pos-bill-card {
+  position: static !important;
+  width: 100% !important;
+  max-width: 480px !important;
+  max-height: calc(74vh / var(--laptop-zoom, 1)) !important;
+  border-radius: 1.25rem !important;
+}
+
+html[data-phone-only="1"] .pos-bill-close-btn {
+  display: inline-flex !important;
+}
+
+html[data-phone-only="1"] .pos-bill-hide-desktop {
+  display: none !important;
+}
+
+html[data-phone-only="1"] .pos-mobile-bill-fab {
+  display: block !important;
+}
+
+html[data-phone-only="1"] .pos-catalog-scroll {
+  max-height: none !important;
+  overflow: visible !important;
+}
+
+html[data-laptop-scale="1"] .kds-tickets-grid {
+  grid-template-columns: repeat(4, minmax(0, 1fr)) !important;
+}
+
+html[data-laptop-scale="1"] .online-orders-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+}
+
+html[data-laptop-scale="1"] .dash-split-12 {
+  grid-template-columns: repeat(12, minmax(0, 1fr)) !important;
+}
+
+html[data-laptop-scale="1"] .dash-col-7 {
+  grid-column: span 7 / span 7 !important;
+}
+
+html[data-laptop-scale="1"] .dash-col-5 {
+  grid-column: span 5 / span 5 !important;
+}
+
+html[data-laptop-scale="1"] .dash-col-8 {
+  grid-column: span 8 / span 8 !important;
+}
+
+html[data-laptop-scale="1"] .dash-col-4 {
+  grid-column: span 4 / span 4 !important;
+}
+
+/* Print Styles */
+@media print {
+  body {
+    background: #FFFFFF !important;
+  }
+  .no-print {
+    display: none !important;
+  }
+  .print-only {
+    display: block !important;
+  }
+}

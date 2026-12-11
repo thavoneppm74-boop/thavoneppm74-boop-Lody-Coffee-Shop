@@ -1,0 +1,162 @@
+<!doctype html>
+<html lang="lo">
+  <head>
+    <meta charset="UTF-8" />
+    <meta id="app-viewport" name="viewport" content="width=device-width, initial-scale=1.0" />
+    <script>
+      (function () {
+        var TARGET_W = 1366;
+        var rootEl = document.documentElement;
+        var appliedMetaForOrientation = false;
+        var usingCssZoomFallback = false;
+
+        function detectPhoneShell(initialVw, initialVh) {
+          var isCoarseTouch = false;
+          var hasTouchOnly = false;
+          try {
+            isCoarseTouch = window.matchMedia && window.matchMedia('(hover: none) and (pointer: coarse)').matches;
+            hasTouchOnly = window.matchMedia && window.matchMedia('(any-pointer: coarse) and (hover: none)').matches;
+          } catch (e) {}
+          var ua = (navigator && navigator.userAgent) || '';
+          var isMobileOrTabletUA = /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini|Tablet|PlayBook|Silk/i.test(ua);
+          var isIpadOS = /Macintosh/i.test(ua) && (navigator.maxTouchPoints || 0) > 1;
+          var shortSide = Math.min(initialVw || 0, initialVh || initialVw || 0);
+          var isCompactDrawer =
+            (initialVw > 0 && initialVw < 600) ||
+            isCoarseTouch ||
+            hasTouchOnly ||
+            isMobileOrTabletUA ||
+            isIpadOS;
+          var isPhoneOnly =
+            (initialVw > 0 && initialVw < 600) ||
+            /iPhone|iPod|BlackBerry|IEMobile|Opera Mini/i.test(ua) ||
+            (/Android/i.test(ua) && /Mobile/i.test(ua)) ||
+            ((isCoarseTouch || hasTouchOnly) && shortSide > 0 && shortSide < 600);
+          if (isCompactDrawer) {
+            rootEl.setAttribute('data-phone-shell', '1');
+          } else {
+            rootEl.removeAttribute('data-phone-shell');
+          }
+          if (isPhoneOnly) {
+            rootEl.setAttribute('data-phone-only', '1');
+          } else {
+            rootEl.removeAttribute('data-phone-only');
+          }
+        }
+
+        function clearZoomFallback() {
+          usingCssZoomFallback = false;
+          rootEl.removeAttribute('data-laptop-scale');
+          rootEl.style.removeProperty('--laptop-zoom');
+        }
+
+        function computeFitScale(vw) {
+          return Math.max(0.15, Math.min(1, Math.floor((vw / TARGET_W) * 10000) / 10000));
+        }
+
+        function applyZoomFallbackIfNeeded() {
+          if (window.visualViewport && window.visualViewport.scale > 1.02) {
+            return;
+          }
+          var vw = window.innerWidth || rootEl.clientWidth || 0;
+          if (vw > 0 && vw < 1280) {
+            usingCssZoomFallback = true;
+            var z = computeFitScale(vw);
+            rootEl.setAttribute('data-laptop-scale', '1');
+            rootEl.style.setProperty('--laptop-zoom', String(z));
+          } else {
+            clearZoomFallback();
+          }
+        }
+
+        function configureViewport(forceMeta) {
+          var meta = document.getElementById('app-viewport');
+          if (!meta) return;
+          // Measure true CSS viewport width before overriding meta viewport
+          var vw = window.innerWidth || rootEl.clientWidth || 0;
+          var vh = window.innerHeight || rootEl.clientHeight || 0;
+          detectPhoneShell(vw, vh);
+          if (forceMeta && vw > 0 && vw < 1280) {
+            var scale = computeFitScale(vw);
+            // Lock minimum-scale to fitted full-screen scale so phones cannot zoom smaller or drift, while allowing zoom-in up to 5x
+            meta.setAttribute(
+              'content',
+              'width=' +
+                TARGET_W +
+                ', initial-scale=' +
+                scale +
+                ', minimum-scale=' +
+                scale +
+                ', maximum-scale=5.0, user-scalable=yes'
+            );
+            appliedMetaForOrientation = true;
+          }
+          // Verify whether the browser expanded innerWidth to 1366; otherwise enable CSS zoom fallback
+          setTimeout(applyZoomFallbackIfNeeded, 50);
+          setTimeout(applyZoomFallbackIfNeeded, 220);
+        }
+
+        configureViewport(true);
+        window.addEventListener('DOMContentLoaded', function () {
+          applyZoomFallbackIfNeeded();
+        });
+        window.addEventListener('resize', function () {
+          if (!appliedMetaForOrientation) {
+            detectPhoneShell(
+              window.innerWidth || rootEl.clientWidth || 0,
+              window.innerHeight || rootEl.clientHeight || 0
+            );
+          }
+          if (!appliedMetaForOrientation || usingCssZoomFallback) {
+            applyZoomFallbackIfNeeded();
+          }
+        });
+        window.addEventListener('orientationchange', function () {
+          appliedMetaForOrientation = false;
+          clearZoomFallback();
+          var meta = document.getElementById('app-viewport');
+          if (meta) {
+            meta.setAttribute('content', 'width=device-width, initial-scale=1.0');
+          }
+          setTimeout(function () {
+            configureViewport(true);
+          }, 140);
+        });
+      })();
+    </script>
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="icon" type="image/x-icon" href="/sabaidee-lody-cafe.ico" />
+    <link rel="apple-touch-icon" href="/icon-192.png" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <meta name="theme-color" content="#14532D" />
+    <meta name="application-name" content="Sabaidee Lody &amp; Café Shop" />
+    <meta name="apple-mobile-web-app-title" content="Lody Café" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <title>Sabaidee Lody &amp; Café Shop</title>
+    <meta
+      name="description"
+      content="Sabaidee Lody &amp; Café Shop"
+    />
+    <meta property="og:title" content="Sabaidee Lody &amp; Café Shop" />
+    <meta property="og:site_name" content="Sabaidee Lody &amp; Café Shop" />
+    <meta
+      property="og:description"
+      content="Sabaidee Lody &amp; Café Shop"
+    />
+    <meta property="og:type" content="website" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="Sabaidee Lody &amp; Café Shop" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Noto+Sans+Lao:wght@400;500;600;700;800&family=Outfit:wght@500;600;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap"
+      rel="stylesheet"
+    />
+  </head>
+  <body class="bg-[#FAF7F2] text-[#1A241E] antialiased selection:bg-[#14532D] selection:text-white">
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

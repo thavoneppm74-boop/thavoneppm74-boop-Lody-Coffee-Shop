@@ -1,0 +1,8 @@
+{
+  "name": "Remix Lodee Coffee Shop",
+  "description": "Modern Lao/English Restaurant \u0026 Café Management App with POS, Visual Step-by-Step Staff Recipe Guides, Membership Loyalty Program, Tables, KDS, Inventory, and Online Ordering.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

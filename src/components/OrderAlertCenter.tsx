@@ -1,0 +1,942 @@
+import React, { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import {
+  Bell,
+  BellOff,
+  Calendar,
+  ChefHat,
+  Play,
+  ShoppingBag,
+  Trash2,
+  UtensilsCrossed,
+  Volume2,
+  VolumeX,
+  X,
+} from 'lucide-react';
+import { useCafe } from '../context/CafeContext';
+import { AppView, KitchenTicket, OnlineOrder, TableReservation } from '../types/cafe';
+import { STATION_LABELS, tr } from '../constants/i18n';
+import {
+  formatDateTimeShort,
+  formatIsoToDDMMYY,
+  formatTimeHHMM,
+  timestampToMs,
+} from '../utils/csvHelper';
+import {
+  attachAutoAudioUnlock,
+  isAudioReady,
+  loadSoundPrefs,
+  playNewOrderChime,
+  playOnlineOrderChime,
+  playReadyToServeChime,
+  playReservationChime,
+  saveSoundPrefs,
+  SoundAlertPrefs,
+  subscribeSoundPrefs,
+  unlockAudioContext,
+  wasOnlineOrderRecentlyPlayedLocally,
+  wasReservationRecentlyPlayedLocally,
+} from '../utils/soundAlerts';
+
+export type AlertKind = 'new_kds' | 'new_online' | 'new_reservation' | 'ready';
+
+interface AlertItem {
+  id: string;
+  kind: AlertKind;
+  title: string;
+  subtitle: string;
+  itemsLine?: string;
+  targetView: AppView;
+  createdAtMs: number;
+  muted: boolean;
+}
+
+interface Props {
+  onSelectView: (view: AppView) => void;
+}
+
+const TOAST_TTL_MS = 9000;
+const MAX_HISTORY = 12;
+
+export const OrderAlertCenter: React.FC<Props> = ({ onSelectView }) => {
+  const {
+    language,
+    activeBranchId,
+    kitchenTickets,
+    onlineOrders,
+    reservations,
+  } = useCafe();
+
+  const [prefs, setPrefs] = useState<SoundAlertPrefs>(() => loadSoundPrefs());
+  const [popoverOpen, setPopoverOpen] = useState(false);
+  const [audioUnlocked, setAudioUnlocked] = useState<boolean>(() => isAudioReady());
+  const [toasts, setToasts] = useState<AlertItem[]>([]);
+  const [history, setHistory] = useState<AlertItem[]>([]);
+
+  const prefsRef = useRef(prefs);
+  prefsRef.current = prefs;
+  const languageRef = useRef(language);
+  languageRef.current = language;
+
+  // Baseline tracking per branch so initial snapshot / branch switches never spam sounds
+  const trackedBranchRef = useRef<string>('');
+  const armedRef = useRef<boolean>(false);
+  const armTimerRef = useRef<number | null>(null);
+  const seenTicketStatusRef = useRef<Map<string, KitchenTicket['status']>>(new Map());
+  const seenOnlineStatusRef = useRef<Map<string, OnlineOrder['status']>>(new Map());
+  const seenResIdsRef = useRef<Set<string>>(new Set());
+
+  // Sound cooldown guards to prevent overlapping chimes on batch updates
+  const lastSoundAtRef = useRef<{ newOrder: number; reservation: number; ready: number }>({
+    newOrder: 0,
+    reservation: 0,
+    ready: 0,
+  });
+  const recentReadyOrdersRef = useRef<Map<string, number>>(new Map());
+  const pendingSoundRef = useRef<{ kind: 'kds' | 'online' | 'reservation' | 'ready'; ts: number } | null>(null);
+
+  useEffect(() => {
+    return subscribeSoundPrefs((next) => setPrefs(next));
+  }, []);
+
+  useEffect(() => {
+    return attachAutoAudioUnlock(() => {
+      setAudioUnlocked(true);
+      const pending = pendingSoundRef.current;
+      if (pending && Date.now() - pending.ts < 300000) {
+        pendingSoundRef.current = null;
+        const p = prefsRef.current;
+        if (!p.masterEnabled) return;
+        if (pending.kind === 'reservation' && p.reservationEnabled) {
+          void playReservationChime(p.volume);
+        } else if (pending.kind === 'ready' && p.readyToServeEnabled) {
+          void playReadyToServeChime(p.volume);
+        } else if (pending.kind === 'online' && p.newOrderEnabled) {
+          void playOnlineOrderChime(p.volume);
+        } else if (pending.kind === 'kds' && p.newOrderEnabled) {
+          void playNewOrderChime(p.volume);
+        }
+      }
+    });
+  }, []);
+
+  // Close popover on Escape
+  useEffect(() => {
+    if (!popoverOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setPopoverOpen(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [popoverOpen]);
+
+  const updatePrefs = (patch: Partial<SoundAlertPrefs>) => {
+    const next: SoundAlertPrefs = { ...prefsRef.current, ...patch };
+    setPrefs(next);
+    saveSoundPrefs(next);
+  };
+
+  const pushAlert = (
+    alert: AlertItem,
+    playKind: 'kds' | 'online' | 'reservation' | 'ready',
+    skipSound = false
+  ) => {
+    setToasts((prev) => [alert, ...prev].slice(0, 4));
+    setHistory((prev) => [alert, ...prev].slice(0, MAX_HISTORY));
+
+    window.setTimeout(() => {
+      setToasts((prev) => prev.filter((t) => t.id !== alert.id));
+    }, TOAST_TTL_MS);
+
+    if (skipSound) return;
+    const p = prefsRef.current;
+    if (!p.masterEnabled) return;
+    const now = Date.now();
+
+    if (playKind === 'ready') {
+      if (!p.readyToServeEnabled) return;
+      if (now - lastSoundAtRef.current.ready < 700) return;
+      lastSoundAtRef.current.ready = now;
+      void playReadyToServeChime(p.volume).then((ok) => {
+        if (ok) setAudioUnlocked(true);
+        else pendingSoundRef.current = { kind: 'ready', ts: Date.now() };
+      });
+    } else if (playKind === 'reservation') {
+      if (!p.reservationEnabled) return;
+      if (now - lastSoundAtRef.current.reservation < 700) return;
+      lastSoundAtRef.current.reservation = now;
+      void playReservationChime(p.volume).then((ok) => {
+        if (ok) setAudioUnlocked(true);
+        else pendingSoundRef.current = { kind: 'reservation', ts: Date.now() };
+      });
+    } else {
+      if (!p.newOrderEnabled) return;
+      if (now - lastSoundAtRef.current.newOrder < 700) return;
+      lastSoundAtRef.current.newOrder = now;
+      const fn = playKind === 'online' ? playOnlineOrderChime : playNewOrderChime;
+      void fn(p.volume).then((ok) => {
+        if (ok) setAudioUnlocked(true);
+        else pendingSoundRef.current = { kind: playKind, ts: Date.now() };
+      });
+    }
+  };
+
+  // Reset tracking when activeBranchId changes
+  useEffect(() => {
+    if (!activeBranchId) return;
+    if (trackedBranchRef.current !== activeBranchId) {
+      trackedBranchRef.current = activeBranchId;
+      armedRef.current = false;
+      seenTicketStatusRef.current = new Map();
+      seenOnlineStatusRef.current = new Map();
+      seenResIdsRef.current = new Set();
+      if (armTimerRef.current) window.clearTimeout(armTimerRef.current);
+      // Seed current snapshots immediately
+      for (const t of kitchenTickets) {
+        if (t.branchId === activeBranchId) {
+          seenTicketStatusRef.current.set(t.id, t.status);
+        }
+      }
+      for (const o of onlineOrders) {
+        if (o.branchId === activeBranchId) {
+          seenOnlineStatusRef.current.set(o.id, o.status);
+        }
+      }
+      for (const r of reservations) {
+        if (r.branchId === activeBranchId) {
+          seenResIdsRef.current.add(r.id);
+        }
+      }
+      // Arm after brief initial Firestore hydration window (800ms)
+      armTimerRef.current = window.setTimeout(() => {
+        armedRef.current = true;
+      }, 800);
+    }
+  }, [activeBranchId, kitchenTickets, onlineOrders, reservations]);
+
+  useEffect(() => {
+    return () => {
+      if (armTimerRef.current) window.clearTimeout(armTimerRef.current);
+    };
+  }, []);
+
+  // Watch kitchenTickets for NEW pending orders & READY-to-serve transitions
+  useEffect(() => {
+    if (!activeBranchId || trackedBranchRef.current !== activeBranchId) return;
+    const branchList = kitchenTickets.filter((t) => t.branchId === activeBranchId);
+
+    if (!armedRef.current) {
+      for (const t of branchList) {
+        seenTicketStatusRef.current.set(t.id, t.status);
+      }
+      return;
+    }
+
+    const lang = languageRef.current;
+    const map = seenTicketStatusRef.current;
+
+    for (const t of branchList) {
+      const prev = map.get(t.id);
+      map.set(t.id, t.status);
+
+      const stationTxt = STATION_LABELS[t.station]?.[lang] || t.station;
+      const itemsSummary = t.items
+        .slice(0, 3)
+        .map((it) => `${lang === 'lo' ? it.nameLo : it.name} ×${it.qty}`)
+        .join(', ');
+      const extraCount = t.items.length > 3 ? ` +${t.items.length - 3}` : '';
+      const itemsLine = itemsSummary ? `${itemsSummary}${extraCount}` : undefined;
+      const whereTxt = t.tableName || t.orderNumber;
+
+      if (prev === undefined) {
+        if (t.status === 'pending') {
+          const p = prefsRef.current;
+          const willRing = p.masterEnabled && p.newOrderEnabled;
+          pushAlert(
+            {
+              id: `kds_new_${t.id}_${Date.now()}`,
+              kind: 'new_kds',
+              title: tr(lang, 'ມີອໍເດີ້ໃໝ່ເຂົ້າ!', 'New Order Incoming!'),
+              subtitle: `${whereTxt} · ${t.orderNumber} (${stationTxt})`,
+              itemsLine,
+              targetView: 'kds',
+              createdAtMs: Date.now(),
+              muted: !willRing,
+            },
+            'kds'
+          );
+        } else if (t.status === 'ready') {
+          const p = prefsRef.current;
+          const willRing = p.masterEnabled && p.readyToServeEnabled;
+          recentReadyOrdersRef.current.set(t.orderNumber, Date.now());
+          pushAlert(
+            {
+              id: `kds_ready_${t.id}_${Date.now()}`,
+              kind: 'ready',
+              title: tr(lang, 'ເມນູແລ້ວ ພ້ອມເສີບ!', 'Menu Ready to Serve!'),
+              subtitle: `${whereTxt} · ${t.orderNumber} (${stationTxt})`,
+              itemsLine,
+              targetView: 'pos',
+              createdAtMs: Date.now(),
+              muted: !willRing,
+            },
+            'ready'
+          );
+        }
+      } else if (prev !== 'ready' && prev !== 'served' && t.status === 'ready') {
+        const p = prefsRef.current;
+        const willRing = p.masterEnabled && p.readyToServeEnabled;
+        recentReadyOrdersRef.current.set(t.orderNumber, Date.now());
+        pushAlert(
+          {
+            id: `kds_ready_${t.id}_${Date.now()}`,
+            kind: 'ready',
+            title: tr(lang, 'ເມນູແລ້ວ ພ້ອມເສີບ!', 'Menu Ready to Serve!'),
+            subtitle: `${whereTxt} · ${t.orderNumber} (${stationTxt})`,
+            itemsLine,
+            targetView: 'pos',
+            createdAtMs: Date.now(),
+            muted: !willRing,
+          },
+          'ready'
+        );
+      }
+    }
+  }, [kitchenTickets, activeBranchId]);
+
+  // Watch onlineOrders for NEW online orders & READY transitions
+  useEffect(() => {
+    if (!activeBranchId || trackedBranchRef.current !== activeBranchId) return;
+    const branchList = onlineOrders.filter((o) => o.branchId === activeBranchId);
+
+    if (!armedRef.current) {
+      for (const o of branchList) {
+        seenOnlineStatusRef.current.set(o.id, o.status);
+      }
+      return;
+    }
+
+    const lang = languageRef.current;
+    const map = seenOnlineStatusRef.current;
+
+    for (const o of branchList) {
+      const prev = map.get(o.id);
+      map.set(o.id, o.status);
+
+      const itemsSummary = o.items
+        .slice(0, 3)
+        .map((it) => `${lang === 'lo' ? it.nameLo : it.name} ×${it.qty}`)
+        .join(', ');
+      const extraCount = o.items.length > 3 ? ` +${o.items.length - 3}` : '';
+      const itemsLine = itemsSummary ? `${itemsSummary}${extraCount}` : undefined;
+
+      if (prev === undefined && o.status === 'received') {
+        const p = prefsRef.current;
+        const willRing = p.masterEnabled && p.newOrderEnabled;
+        const alreadyPlayedInSameBrowser = wasOnlineOrderRecentlyPlayedLocally(o.id, 5000);
+        pushAlert(
+          {
+            id: `onl_new_${o.id}_${Date.now()}`,
+            kind: 'new_online',
+            title: tr(lang, 'ມີອໍເດີ້ອອນລາຍໃໝ່!', 'New Online Order!'),
+            subtitle: `${o.orderNumber} · ${o.customerName}${o.customerPhone ? ` (${o.customerPhone})` : ''}`,
+            itemsLine,
+            targetView: 'pos',
+            createdAtMs: Date.now(),
+            muted: !willRing,
+          },
+          'online',
+          alreadyPlayedInSameBrowser
+        );
+      } else if (prev !== undefined && prev !== 'ready' && prev !== 'completed' && o.status === 'ready') {
+        // Avoid duplicate toast if KDS ticket already fired ready alert for same order within 3s
+        const lastKdsReady = recentReadyOrdersRef.current.get(o.orderNumber) || 0;
+        if (Date.now() - lastKdsReady < 3000) continue;
+        const p = prefsRef.current;
+        const willRing = p.masterEnabled && p.readyToServeEnabled;
+        pushAlert(
+          {
+            id: `onl_ready_${o.id}_${Date.now()}`,
+            kind: 'ready',
+            title: tr(lang, 'ອໍເດີ້ອອນລາຍ ພ້ອມເສີບ/ສົ່ງ!', 'Online Order Ready!'),
+            subtitle: `${o.orderNumber} · ${o.customerName}`,
+            itemsLine,
+            targetView: 'pos',
+            createdAtMs: Date.now(),
+            muted: !willRing,
+          },
+          'ready'
+        );
+      }
+    }
+  }, [onlineOrders, activeBranchId]);
+
+  // Watch reservations for NEW table bookings
+  useEffect(() => {
+    if (!activeBranchId || trackedBranchRef.current !== activeBranchId) return;
+    const branchList = reservations.filter((r) => r.branchId === activeBranchId);
+
+    if (!armedRef.current) {
+      for (const r of branchList) {
+        seenResIdsRef.current.add(r.id);
+      }
+      return;
+    }
+
+    const lang = languageRef.current;
+    const set = seenResIdsRef.current;
+
+    for (const r of branchList as TableReservation[]) {
+      if (set.has(r.id)) continue;
+      set.add(r.id);
+      if (r.status !== 'pending') continue;
+      const p = prefsRef.current;
+      const willRing = p.masterEnabled && p.reservationEnabled;
+      const bookedMs = timestampToMs(r.createdAt) || Date.now();
+      const bookedStr = formatDateTimeShort(bookedMs);
+      const visitStr = `${formatIsoToDDMMYY(r.date)} - ${r.time}`;
+      const alreadyPlayedInSameBrowser = wasReservationRecentlyPlayedLocally(r.id, 5000);
+      pushAlert(
+        {
+          id: `res_new_${r.id}_${Date.now()}`,
+          kind: 'new_reservation',
+          title: tr(lang, 'ມີການຈອງໂຕະໃໝ່!', 'New Table Booking!'),
+          subtitle: `${r.tableCode || r.reservationNumber} · ${r.guestName} (${r.guests} ${tr(lang, 'ຄົນ', 'ppl')})`,
+          itemsLine: `${tr(lang, 'ຈອງ', 'Booked')} ${bookedStr} · ${tr(lang, 'ເຂົ້າ', 'Visit')} ${visitStr}`,
+          targetView: 'pos',
+          createdAtMs: Date.now(),
+          muted: !willRing,
+        },
+        'reservation',
+        alreadyPlayedInSameBrowser
+      );
+    }
+  }, [reservations, activeBranchId]);
+
+  const anySoundActive =
+    prefs.masterEnabled &&
+    (prefs.newOrderEnabled || prefs.reservationEnabled || prefs.readyToServeEnabled);
+  const allSoundActive =
+    prefs.masterEnabled &&
+    prefs.newOrderEnabled &&
+    prefs.reservationEnabled &&
+    prefs.readyToServeEnabled;
+  const partialSoundActive = anySoundActive && !allSoundActive;
+
+  const handleTestNewOrder = async () => {
+    const ok = await playNewOrderChime(prefs.volume);
+    if (ok) setAudioUnlocked(true);
+  };
+
+  const handleTestReservation = async () => {
+    const ok = await playReservationChime(prefs.volume);
+    if (ok) setAudioUnlocked(true);
+  };
+
+  const handleTestReady = async () => {
+    const ok = await playReadyToServeChime(prefs.volume);
+    if (ok) setAudioUnlocked(true);
+  };
+
+  const handleToggleMaster = () => {
+    const nextVal = !prefs.masterEnabled;
+    updatePrefs({ masterEnabled: nextVal });
+    if (nextVal) {
+      void unlockAudioContext().then((ok) => {
+        if (ok) setAudioUnlocked(true);
+      });
+    }
+  };
+
+  return (
+    <>
+      {/* Header Button */}
+      <button
+        type="button"
+        onClick={() => {
+          setPopoverOpen((v) => !v);
+          void unlockAudioContext().then((ok) => {
+            if (ok) setAudioUnlocked(true);
+          });
+        }}
+        className={`relative inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-bold transition cursor-pointer whitespace-nowrap shrink-0 ${
+          !anySoundActive
+            ? 'border-stone-300 bg-stone-100 text-stone-500 hover:bg-stone-200'
+            : partialSoundActive
+              ? 'border-amber-300 bg-amber-50 text-[#92400E] hover:bg-amber-100'
+              : 'border-emerald-300 bg-emerald-50 text-[#14532D] hover:bg-emerald-100'
+        }`}
+        title={tr(language, 'ຕັ້ງຄ່າສຽງແຈ້ງເຕືອນອໍເດີ້ & ພ້ອມເສີບ', 'Order & Ready Sound Alerts')}
+        aria-label={tr(language, 'ສຽງແຈ້ງເຕືອນ', 'Sound Alerts')}
+      >
+        {anySoundActive ? (
+          <Volume2 className="w-3.5 h-3.5 shrink-0" />
+        ) : (
+          <VolumeX className="w-3.5 h-3.5 shrink-0" />
+        )}
+        <span className="hidden sm:inline">
+          {!anySoundActive
+            ? tr(language, 'ປິດສຽງ', 'Muted')
+            : tr(language, 'ສຽງແຈ້ງ', 'Sound')}
+        </span>
+        {anySoundActive && (
+          <span
+            className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+              partialSoundActive ? 'bg-[#B45309]' : 'bg-[#14532D]'
+            }`}
+          />
+        )}
+      </button>
+
+      {/* Fixed Popover Panel rendered via portal so header backdrop-blur never traps it */}
+      {popoverOpen &&
+        typeof document !== 'undefined' &&
+        createPortal(
+        <>
+          <div
+            className="fixed inset-0 z-[70]"
+            onClick={() => setPopoverOpen(false)}
+          />
+          <div className="fixed top-14 right-2 sm:right-6 z-[75] w-[320px] max-w-[calc(100vw-1rem)] bg-white border border-[#D8D0C0] rounded-2xl shadow-2xl overflow-hidden text-xs">
+            {/* Popover Header */}
+            <div className="px-4 py-3 bg-[#14532D] text-white flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                {anySoundActive ? (
+                  <Bell className="w-4 h-4 shrink-0" />
+                ) : (
+                  <BellOff className="w-4 h-4 shrink-0 text-white/75" />
+                )}
+                <span className="font-bold text-sm truncate">
+                  {tr(language, 'ສຽງແຈ້ງເຕືອນລະບົບ', 'Sound Alerts')}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPopoverOpen(false)}
+                className="p-1 rounded-lg hover:bg-white/15 cursor-pointer"
+                aria-label="Close"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-3.5 space-y-3 max-h-[78vh] overflow-y-auto overscroll-contain">
+              {/* Audio Unlock Helper if browser hasn't unlocked yet */}
+              {anySoundActive && !audioUnlocked && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    void unlockAudioContext().then((ok) => {
+                      if (ok) {
+                        setAudioUnlocked(true);
+                        void playNewOrderChime(prefs.volume * 0.6);
+                      }
+                    });
+                  }}
+                  className="w-full px-3 py-2 rounded-xl bg-amber-50 border border-amber-300 text-amber-900 font-semibold text-[11px] flex items-center justify-between gap-2 hover:bg-amber-100 cursor-pointer"
+                >
+                  <span className="text-left">
+                    {tr(
+                      language,
+                      'ແຕະປຸ່ມນີ້ເພື່ອເປີດໃຊ້ງານສຽງໃນເບຣົາເຊີ',
+                      'Tap once to enable browser audio'
+                    )}
+                  </span>
+                  <Volume2 className="w-4 h-4 shrink-0 text-[#B45309]" />
+                </button>
+              )}
+
+              {/* Master Switch */}
+              <div className="flex items-center justify-between gap-3 p-2.5 rounded-xl bg-[#FAF7F2] border border-[#E5DFD3]">
+                <div className="min-w-0">
+                  <div className="font-bold text-[#1A241E]">
+                    {prefs.masterEnabled
+                      ? tr(language, 'ເປີດສຽງແຈ້ງເຕືອນ', 'Alerts Sound ON')
+                      : tr(language, 'ປິດສຽງທັງໝົດ', 'All Sounds Muted')}
+                  </div>
+                  <div className="text-[10.5px] text-[#6B756D]">
+                    {tr(language, 'ຕັ້ງຄ່າສະເພາະເຄື່ອງນີ້', 'Saved on this device only')}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={prefs.masterEnabled}
+                  onClick={handleToggleMaster}
+                  className={`relative w-11 h-6 rounded-full transition-colors cursor-pointer shrink-0 ${
+                    prefs.masterEnabled ? 'bg-[#14532D]' : 'bg-stone-300'
+                  }`}
+                >
+                  <span
+                    className={`absolute top-0.5 left-0.5 w-5 h-5 rounded-full bg-white shadow transition-transform ${
+                      prefs.masterEnabled ? 'translate-x-5' : 'translate-x-0'
+                    }`}
+                  />
+                </button>
+              </div>
+
+              {/* Per-Event Toggles */}
+              <div className={`space-y-2 ${!prefs.masterEnabled ? 'opacity-50' : ''}`}>
+                {/* New Order Incoming */}
+                <div className="p-2.5 rounded-xl border border-[#E5DFD3] bg-white space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-start gap-2 min-w-0">
+                      <div className="w-7 h-7 rounded-lg bg-amber-50 border border-amber-200 text-[#B45309] flex items-center justify-center shrink-0 mt-0.5">
+                        <ChefHat className="w-3.5 h-3.5" />
+                      </div>
+                      <div className="min-w-0">
+                        <div className="font-bold text-[#1A241E]">
+                          {tr(language, 'ສຽງອໍເດີ້ໃໝ່ເຂົ້າ', 'New Order Alert')}
+                        </div>
+                        <div className="text-[10.5px] text-[#6B756D] leading-snug">
+                          {tr(language, 'POS ສົ່ງຄົວ & ອໍເດີ້ອອນລາຍ', 'Kitchen tickets & online orders')}
+                        </div>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={prefs.newOrderEnabled}
+                      onClick={() => updatePrefs({ newOrderEnabled: !prefs.newOrderEnabled })}
+                      className={`relative w-10 h-5.5 rounded-full transition-colors cursor-pointer shrink-0 ${
+                        prefs.newOrderEnabled ? 'bg-[#B45309]' : 'bg-stone-300'
+                      }`}
+                    >
+                      <span
+                        className={`absolute top-0.5 left-0.5 w-4.5 h-4.5 rounded-full bg-white shadow transition-transform ${
+                          prefs.newOrderEnabled ? 'translate-x-[18px]' : 'translate-x-0'
+                        }`}
+                      />
+                    </button>
+                  </div>
+                  <div className="flex items-center justify-end gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => void handleTestNewOrder()}
+                      className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-amber-200 bg-amber-50 text-[#92400E] hover:bg-amber-100 text-[10.5px] font-bold cursor-pointer"
+                    >
+                      <Play className="w-2.5 h-2.5 fill-current" />
+                      {tr(language, 'ທົດສອບສຽງຄົວ', 'Test Kitchen')}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void playOnlineOrderChime(prefs.volume).then((ok) => {
+                          if (ok) setAudioUnlocked(true);
+                        });
+                      }}
+                      className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-teal-200 bg-teal-50 text-teal-800 hover:bg-teal-100 text-[10.5px] font-bold cursor-pointer"
+                    >
+                      <Play className="w-2.5 h-2.5 fill-current" />
+                      {tr(language, 'ສຽງອອນລາຍ', 'Test Online')}
+                    </button>
+                  </div>
+                </div>
+
+                {/* New Table Reservation */}
+                <div className="p-2.5 rounded-xl border border-[#E5DFD3] bg-white space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-start gap-2 min-w-0">
+                      <div className="w-7 h-7 rounded-lg bg-violet-50 border border-violet-200 text-violet-700 flex items-center justify-center shrink-0 mt-0.5">
+                        <Calendar className="w-3.5 h-3.5" />
+                      </div>
+                      <div className="min-w-0">
+                        <div className="font-bold text-[#1A241E]">
+                          {tr(language, 'ສຽງຈອງໂຕະອອນລາຍ', 'Table Booking Alert')}
+                        </div>
+                        <div className="text-[10.5px] text-[#6B756D] leading-snug">
+                          {tr(language, 'ແຈ້ງເມື່ອມີລູກຄ້າກົດຈອງໂຕະໃໝ່', 'Chimes when a new booking arrives')}
+                        </div>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={prefs.reservationEnabled}
+                      onClick={() => {
+                        const nextVal = !prefs.reservationEnabled;
+                        updatePrefs({ reservationEnabled: nextVal });
+                        if (nextVal) {
+                          void unlockAudioContext().then((ok) => {
+                            if (ok) setAudioUnlocked(true);
+                          });
+                        }
+                      }}
+                      className={`relative w-10 h-5.5 rounded-full transition-colors cursor-pointer shrink-0 ${
+                        prefs.reservationEnabled ? 'bg-violet-700' : 'bg-stone-300'
+                      }`}
+                    >
+                      <span
+                        className={`absolute top-0.5 left-0.5 w-4.5 h-4.5 rounded-full bg-white shadow transition-transform ${
+                          prefs.reservationEnabled ? 'translate-x-[18px]' : 'translate-x-0'
+                        }`}
+                      />
+                    </button>
+                  </div>
+                  <div className="flex items-center justify-end">
+                    <button
+                      type="button"
+                      onClick={() => void handleTestReservation()}
+                      className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-violet-200 bg-violet-50 text-violet-800 hover:bg-violet-100 text-[10.5px] font-bold cursor-pointer"
+                    >
+                      <Play className="w-2.5 h-2.5 fill-current" />
+                      {tr(language, 'ທົດສອບສຽງຈອງໂຕະ', 'Test Booking')}
+                    </button>
+                  </div>
+                </div>
+
+                {/* Menu Ready to Serve */}
+                <div className="p-2.5 rounded-xl border border-[#E5DFD3] bg-white space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-start gap-2 min-w-0">
+                      <div className="w-7 h-7 rounded-lg bg-sky-50 border border-sky-200 text-sky-700 flex items-center justify-center shrink-0 mt-0.5">
+                        <UtensilsCrossed className="w-3.5 h-3.5" />
+                      </div>
+                      <div className="min-w-0">
+                        <div className="font-bold text-[#1A241E]">
+                          {tr(language, 'ສຽງເມນູແລ້ວ ພ້ອມເສີບ', 'Ready-to-Serve Alert')}
+                        </div>
+                        <div className="text-[10.5px] text-[#6B756D] leading-snug">
+                          {tr(language, 'ແຈ້ງເມື່ອຄົວ/ບາກົດ "ແລ້ວພ້ອມເສີບ"', 'Chimes when kitchen marks items ready')}
+                        </div>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={prefs.readyToServeEnabled}
+                      onClick={() => updatePrefs({ readyToServeEnabled: !prefs.readyToServeEnabled })}
+                      className={`relative w-10 h-5.5 rounded-full transition-colors cursor-pointer shrink-0 ${
+                        prefs.readyToServeEnabled ? 'bg-sky-600' : 'bg-stone-300'
+                      }`}
+                    >
+                      <span
+                        className={`absolute top-0.5 left-0.5 w-4.5 h-4.5 rounded-full bg-white shadow transition-transform ${
+                          prefs.readyToServeEnabled ? 'translate-x-[18px]' : 'translate-x-0'
+                        }`}
+                      />
+                    </button>
+                  </div>
+                  <div className="flex items-center justify-end">
+                    <button
+                      type="button"
+                      onClick={() => void handleTestReady()}
+                      className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-sky-200 bg-sky-50 text-sky-800 hover:bg-sky-100 text-[10.5px] font-bold cursor-pointer"
+                    >
+                      <Play className="w-2.5 h-2.5 fill-current" />
+                      {tr(language, 'ທົດສອບສຽງພ້ອມເສີບ', 'Test Ready')}
+                    </button>
+                  </div>
+                </div>
+
+                {/* Volume Slider */}
+                <div className="px-2.5 py-2 rounded-xl bg-[#FAF7F2] border border-[#E5DFD3] space-y-1.5">
+                  <div className="flex items-center justify-between text-[11px] font-semibold text-[#3E4740]">
+                    <span>{tr(language, 'ລະດັບສຽງ', 'Volume')}</span>
+                    <span className="font-mono-num font-bold text-[#14532D]">
+                      {Math.round(prefs.volume * 100)}%
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={10}
+                    max={100}
+                    step={5}
+                    value={Math.round(prefs.volume * 100)}
+                    onChange={(e) => updatePrefs({ volume: Number(e.target.value) / 100 })}
+                    className="w-full accent-[#14532D] cursor-pointer"
+                  />
+                </div>
+              </div>
+
+              {/* Recent Alert History */}
+              <div className="pt-2 border-t border-[#EFE9DD] space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] font-bold text-[#5C665E]">
+                    {tr(language, 'ແຈ້ງເຕືອນຫຼ້າສຸດ', 'Recent Alerts')} ({history.length})
+                  </span>
+                  {history.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setHistory([])}
+                      className="inline-flex items-center gap-1 text-[10px] font-semibold text-[#6B756D] hover:text-red-600 cursor-pointer"
+                    >
+                      <Trash2 className="w-3 h-3" />
+                      {tr(language, 'ລ້າງ', 'Clear')}
+                    </button>
+                  )}
+                </div>
+                {history.length === 0 ? (
+                  <p className="text-[11px] text-[#8C8476] py-2 text-center">
+                    {tr(language, 'ຍັງບໍ່ມີແຈ້ງເຕືອນໃໝ່ໃນຕອນນີ້', 'No recent alerts yet')}
+                  </p>
+                ) : (
+                  <div className="space-y-1.5 max-h-40 overflow-y-auto pr-0.5">
+                    {history.slice(0, 8).map((item) => (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => {
+                          onSelectView(item.targetView);
+                          setPopoverOpen(false);
+                        }}
+                        className={`w-full text-left p-2 rounded-xl border transition cursor-pointer ${
+                          item.kind === 'ready'
+                            ? 'bg-sky-50/70 border-sky-200 hover:bg-sky-50'
+                            : item.kind === 'new_online'
+                              ? 'bg-teal-50/70 border-teal-200 hover:bg-teal-50'
+                              : item.kind === 'new_reservation'
+                                ? 'bg-violet-50/70 border-violet-200 hover:bg-violet-50'
+                                : 'bg-amber-50/70 border-amber-200 hover:bg-amber-50'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-bold text-[11px] text-[#1A241E] truncate">
+                            {item.title}
+                          </span>
+                          <span className="font-mono-num text-[10px] text-[#6B756D] shrink-0">
+                            {formatTimeHHMM(item.createdAtMs)}
+                          </span>
+                        </div>
+                        <div className="text-[10.5px] text-[#4B554E] truncate">{item.subtitle}</div>
+                        {item.itemsLine && (
+                          <div className="text-[10px] text-[#6B756D] truncate mt-0.5">
+                            {item.itemsLine}
+                          </div>
+                        )}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        </>,
+        document.body
+      )}
+
+      {/* Floating Top-Right Alert Notification Banners via portal */}
+      {toasts.length > 0 &&
+        typeof document !== 'undefined' &&
+        createPortal(
+        <div className="fixed top-16 right-2.5 sm:right-5 z-[65] w-[320px] max-w-[calc(100vw-1.25rem)] space-y-2 pointer-events-none no-print">
+          {toasts.map((t) => {
+            const isReady = t.kind === 'ready';
+            const isOnline = t.kind === 'new_online';
+            const isRes = t.kind === 'new_reservation';
+            const borderCls = isReady
+              ? 'border-sky-500 bg-white'
+              : isOnline
+                ? 'border-teal-600 bg-white'
+                : isRes
+                  ? 'border-violet-600 bg-white'
+                  : 'border-[#B45309] bg-white';
+            const iconBgCls = isReady
+              ? 'bg-sky-100 text-sky-700'
+              : isOnline
+                ? 'bg-teal-100 text-teal-800'
+                : isRes
+                  ? 'bg-violet-100 text-violet-800'
+                  : 'bg-amber-100 text-[#B45309]';
+            const Icon = isReady
+              ? UtensilsCrossed
+              : isOnline
+                ? ShoppingBag
+                : isRes
+                  ? Calendar
+                  : ChefHat;
+            return (
+              <div
+                key={t.id}
+                className={`pointer-events-auto rounded-2xl border-l-4 border ${borderCls} shadow-xl p-3 flex items-start gap-2.5`}
+              >
+                <div
+                  className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 ${iconBgCls}`}
+                >
+                  <Icon className="w-4 h-4" />
+                </div>
+                <div className="min-w-0 flex-1 text-xs">
+                  <div className="flex items-center justify-between gap-1">
+                    <span className="font-bold text-[#1A241E] truncate">{t.title}</span>
+                    <button
+                      type="button"
+                      onClick={() => setToasts((prev) => prev.filter((x) => x.id !== t.id))}
+                      className="p-0.5 rounded text-[#6B756D] hover:bg-[#FAF7F2] cursor-pointer shrink-0"
+                      aria-label="Dismiss"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                  <div className="text-[11px] font-semibold text-[#3E4740] truncate">
+                    {t.subtitle}
+                  </div>
+                  {t.itemsLine && (
+                    <div className="text-[10.5px] text-[#6B756D] truncate mt-0.5">
+                      {t.itemsLine}
+                    </div>
+                  )}
+                  <div className="flex items-center justify-between gap-2 mt-1.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onSelectView(t.targetView);
+                        setToasts((prev) => prev.filter((x) => x.id !== t.id));
+                      }}
+                      className={`px-2 py-0.5 rounded-md text-[10px] font-bold text-white cursor-pointer ${
+                        isReady
+                          ? 'bg-sky-600 hover:bg-sky-700'
+                          : isOnline
+                            ? 'bg-teal-700 hover:bg-teal-800'
+                            : isRes
+                              ? 'bg-violet-700 hover:bg-violet-800'
+                              : 'bg-[#B45309] hover:bg-[#964407]'
+                      }`}
+                    >
+                      {t.targetView === 'kds'
+                        ? tr(language, 'ເປີດຈໍຄົວ KDS', 'Open KDS')
+                        : tr(language, 'ເປີດໜ້າ POS', 'Open POS')}
+                    </button>
+                    {!t.muted && !audioUnlocked && (
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          const ok = await unlockAudioContext();
+                          if (ok) setAudioUnlocked(true);
+                          const p = prefsRef.current;
+                          if (isRes) void playReservationChime(p.volume);
+                          else if (isOnline) void playOnlineOrderChime(p.volume);
+                          else if (isReady) void playReadyToServeChime(p.volume);
+                          else void playNewOrderChime(p.volume);
+                        }}
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-100 text-[#92400E] text-[10px] font-bold hover:bg-amber-200 cursor-pointer"
+                      >
+                        <Volume2 className="w-3 h-3" />
+                        {tr(language, 'ເປີດສຽງ', 'Play Sound')}
+                      </button>
+                    )}
+                    {!t.muted && audioUnlocked && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (isReady) updatePrefs({ readyToServeEnabled: false });
+                          else if (isRes) updatePrefs({ reservationEnabled: false });
+                          else updatePrefs({ newOrderEnabled: false });
+                        }}
+                        className="inline-flex items-center gap-1 text-[10px] text-[#6B756D] hover:text-red-700 cursor-pointer"
+                        title={tr(language, 'ປິດສຽງແຈ້ງເຕືອນປະເພດນີ້', 'Mute this alert type')}
+                      >
+                        <VolumeX className="w-3 h-3" />
+                        {tr(language, 'ປິດສຽງນີ້', 'Mute')}
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
+            );
+          })}
+        </div>,
+        document.body
+      )}
+    </>
+  );
+};

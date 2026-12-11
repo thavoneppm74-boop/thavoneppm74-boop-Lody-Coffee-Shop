@@ -1,0 +1,597 @@
+{
+  "entities": {
+    "BusinessSettings": {
+      "title": "BusinessSettings",
+      "description": "Global business configuration, base currency, exchange rates, tax, and service charge rates.",
+      "type": "object",
+      "properties": {
+        "businessName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "businessNameLo": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "tagline": { "type": "string", "maxLength": 200 },
+        "baseCurrency": { "type": "string", "enum": ["LAK", "THB", "USD"] },
+        "exchangeRates": { "type": "object" },
+        "taxRate": { "type": "number" },
+        "serviceChargeRate": { "type": "number" },
+        "receiptFooter": { "type": "string", "maxLength": 300 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["businessName", "baseCurrency", "exchangeRates", "taxRate", "serviceChargeRate"]
+    },
+    "Branch": {
+      "title": "Branch",
+      "description": "Store branch metadata, opening hours, and contact info.",
+      "type": "object",
+      "properties": {
+        "code": { "type": "string", "minLength": 1, "maxLength": 32 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "nameLo": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "address": { "type": "string", "maxLength": 250 },
+        "phone": { "type": "string", "maxLength": 40 },
+        "openHours": { "type": "string", "maxLength": 80 },
+        "isActive": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["code", "name", "nameLo", "isActive"]
+    },
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated staff user role, branch scope, and fine-grained permissions.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "email": { "type": "string", "maxLength": 160 },
+        "displayName": { "type": "string", "maxLength": 120 },
+        "role": { "type": "string", "enum": ["owner", "manager", "cashier", "kitchen", "store", "accountant"] },
+        "branchId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 64 },
+        "isActive": { "type": "boolean" },
+        "permissions": { "type": "object" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["email", "role", "branchId", "isActive"]
+    },
+    "StaffInvite": {
+      "title": "StaffInvite",
+      "description": "Pending staff invitation keyed by lowercase email before first login.",
+      "type": "object",
+      "properties": {
+        "email": { "type": "string", "maxLength": 160 },
+        "displayName": { "type": "string", "maxLength": 120 },
+        "role": { "type": "string", "enum": ["owner", "manager", "cashier", "kitchen", "store", "accountant"] },
+        "branchId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 64 },
+        "isActive": { "type": "boolean" },
+        "permissions": { "type": "object" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["email", "role", "branchId", "isActive"]
+    },
+    "Category": {
+      "title": "Category",
+      "description": "Menu category definition.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "nameLo": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "sortOrder": { "type": "number" },
+        "isActive": { "type": "boolean" }
+      },
+      "required": ["name", "nameLo", "sortOrder", "isActive"]
+    },
+    "ModifierGroup": {
+      "title": "ModifierGroup",
+      "description": "Product customization group such as Size, Milk, Extra Shot, Spice Level, Toppings.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "nameLo": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "required": { "type": "boolean" },
+        "multiSelect": { "type": "boolean" },
+        "options": { "type": "array" }
+      },
+      "required": ["name", "nameLo", "required", "multiSelect", "options"]
+    },
+    "Product": {
+      "title": "Product",
+      "description": "Menu item for POS and online ordering.",
+      "type": "object",
+      "properties": {
+        "sku": { "type": "string", "maxLength": 40 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "nameLo": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "description": { "type": "string", "maxLength": 300 },
+        "categoryId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 64 },
+        "station": { "type": "string", "enum": ["kitchen", "bar", "dessert"] },
+        "price": { "type": "number" },
+        "cost": { "type": "number" },
+        "imageUrl": { "type": "string", "maxLength": 120000 },
+        "modifierGroupIds": { "type": "array" },
+        "branchOverrides": { "type": "object" },
+        "showOnline": { "type": "boolean" },
+        "isActive": { "type": "boolean" }
+      },
+      "required": ["sku", "name", "nameLo", "categoryId", "station", "price", "showOnline", "isActive"]
+    },
+    "Recipe": {
+      "title": "Recipe",
+      "description": "Bill of materials linking a product to ingredient quantities and unit cost.",
+      "type": "object",
+      "properties": {
+        "productId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 64 },
+        "items": { "type": "array" },
+        "totalCost": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["productId", "items", "totalCost"]
+    },
+    "Ingredient": {
+      "title": "Ingredient",
+      "description": "Raw ingredient or packaging item tracked with WAC and FEFO expiry batches.",
+      "type": "object",
+      "properties": {
+        "sku": { "type": "string", "maxLength": 40 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "nameLo": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "category": { "type": "string", "maxLength": 60 },
+        "baseUnit": { "type": "string", "enum": ["g", "ml", "piece"] },
+        "purchaseUnit": { "type": "string", "enum": ["kg", "L", "box", "bag", "piece"] },
+        "conversionFactor": { "type": "number" },
+        "minStock": { "type": "number" },
+        "wacCostPerBaseUnit": { "type": "number" },
+        "branchStocks": { "type": "object" },
+        "batches": { "type": "array" },
+        "kitchenStatus": { "type": "string", "enum": ["ok", "low", "out"] }
+      },
+      "required": ["sku", "name", "nameLo", "baseUnit", "purchaseUnit", "conversionFactor", "wacCostPerBaseUnit", "branchStocks"]
+    },
+    "StockMovement": {
+      "title": "StockMovement",
+      "description": "Immutable inventory ledger movement record.",
+      "type": "object",
+      "properties": {
+        "branchId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 64 },
+        "ingredientId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 64 },
+        "type": { "type": "string", "enum": ["receive", "issue", "transfer_in", "transfer_out", "count_adjust", "spoilage", "sale_deduct"] },
+        "qtyBase": { "type": "number" },
+        "unitCost": { "type": "number" },
+        "referenceId": { "type": "string", "maxLength": 64 },
+        "note": { "type": "string", "maxLength": 240 },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["branchId", "ingredientId", "type", "qtyBase", "unitCost", "createdBy", "createdAt"]
+    },
+    "Supplier": {
+      "title": "Supplier",
+      "description": "Vendor or supplier profile and outstanding payable balance.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "phone": { "type": "string", "maxLength": 40 },
+        "address": { "type": "string", "maxLength": 200 },
+        "balanceDue": { "type": "number" },
+        "isActive": { "type": "boolean" }
+      },
+      "required": ["name", "balanceDue", "isActive"]
+    },
+    "PurchaseOrder": {
+      "title": "PurchaseOrder",
+      "description": "Supplier purchase order supporting partial receiving and partial payment.",
+      "type": "object",
+      "properties": {
+        "poNumber": { "type": "string", "maxLength": 40 },
+        "branchId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 64 },
+        "supplierId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 64 },
+        "items": { "type": "array" },
+        "totalAmount": { "type": "number" },
+        "receivedAmount": { "type": "number" },
+        "paidAmount": { "type": "number" },
+        "status": { "type": "string", "enum": ["draft", "ordered", "partial_received", "received", "cancelled"] },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["poNumber", "branchId", "supplierId", "items", "totalAmount", "paidAmount", "status", "createdAt"]
+    },
+    "GoodsReceipt": {
+      "title": "GoodsReceipt",
+      "description": "Actual goods received against a purchase order.",
+      "type": "object",
+      "properties": {
+        "grNumber": { "type": "string", "maxLength": 40 },
+        "poId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 64 },
+        "branchId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 64 },
+        "items": { "type": "array" },
+        "totalValue": { "type": "number" },
+        "receivedBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["grNumber", "poId", "branchId", "items", "totalValue", "createdAt"]
+    },
+    "DiningTable": {
+      "title": "DiningTable",
+      "description": "Table layout coordinates, zone, seating capacity, and occupancy state.",
+      "type": "object",
+      "properties": {
+        "branchId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 64 },
+        "code": { "type": "string", "maxLength": 20 },
+        "name": { "type": "string", "maxLength": 60 },
+        "zone": { "type": "string", "maxLength": 60 },
+        "seats": { "type": "number" },
+        "actualGuests": { "type": "number" },
+        "occupiedAtMs": { "type": "number" },
+        "status": { "type": "string", "enum": ["available", "occupied", "reserved", "billing", "cleaning"] },
+        "posX": { "type": "number" },
+        "posY": { "type": "number" },
+        "currentOrderId": { "type": "string", "maxLength": 64 },
+        "reservation": {
+          "type": "object",
+          "properties": {
+            "guestName": { "type": "string", "maxLength": 120 },
+            "guestPhone": { "type": "string", "maxLength": 40 },
+            "date": { "type": "string", "maxLength": 20 },
+            "time": { "type": "string", "maxLength": 20 },
+            "guests": { "type": "number" },
+            "note": { "type": "string", "maxLength": 300 },
+            "preOrderItems": { "type": "array" },
+            "alertMinutesBefore": { "type": "number" }
+          }
+        }
+      },
+      "required": ["branchId", "code", "name", "zone", "seats", "status"]
+    },
+    "PublicTable": {
+      "title": "PublicTable",
+      "description": "Non-PII public mirror of dining table availability, zone, seats, and booked time slot.",
+      "type": "object",
+      "properties": {
+        "branchId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 64 },
+        "code": { "type": "string", "maxLength": 20 },
+        "name": { "type": "string", "maxLength": 60 },
+        "zone": { "type": "string", "maxLength": 60 },
+        "seats": { "type": "number" },
+        "status": { "type": "string", "enum": ["available", "occupied", "reserved", "billing", "cleaning"] },
+        "reservedDate": { "type": "string", "maxLength": 20 },
+        "reservedTime": { "type": "string", "maxLength": 20 },
+        "reservedGuests": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["branchId", "code", "name", "zone", "seats", "status"]
+    },
+    "TableReservation": {
+      "title": "TableReservation",
+      "description": "Customer advance table reservation with date, time, guest count, and contact details.",
+      "type": "object",
+      "properties": {
+        "reservationNumber": { "type": "string", "maxLength": 40 },
+        "branchId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 64 },
+        "tableId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 64 },
+        "tableCode": { "type": "string", "maxLength": 20 },
+        "tableName": { "type": "string", "maxLength": 60 },
+        "zone": { "type": "string", "maxLength": 60 },
+        "guestName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "guestPhone": { "type": "string", "minLength": 4, "maxLength": 40 },
+        "date": { "type": "string", "maxLength": 20 },
+        "time": { "type": "string", "maxLength": 20 },
+        "guests": { "type": "number" },
+        "note": { "type": "string", "maxLength": 300 },
+        "preOrderItems": { "type": "array" },
+        "preOrderTotal": { "type": "number" },
+        "preOrderCurrency": { "type": "string", "enum": ["LAK", "THB", "USD"] },
+        "linkedOrderId": { "type": "string", "maxLength": 64 },
+        "alertMinutesBefore": { "type": "number" },
+        "status": { "type": "string", "enum": ["pending", "confirmed", "seated", "completed", "cancelled"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["reservationNumber", "branchId", "tableId", "tableCode", "tableName", "zone", "guestName", "guestPhone", "date", "time", "guests", "status"]
+    },
+    "PublicTableSlot": {
+      "title": "PublicTableSlot",
+      "description": "Zero-PII public advance booking slot record synchronized with TableReservation.",
+      "type": "object",
+      "properties": {
+        "branchId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 64 },
+        "tableId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 64 },
+        "date": { "type": "string", "maxLength": 20 },
+        "time": { "type": "string", "maxLength": 20 },
+        "guests": { "type": "number" },
+        "hasPreOrder": { "type": "boolean" },
+        "status": { "type": "string", "enum": ["pending", "confirmed", "seated", "completed", "cancelled"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["branchId", "tableId", "date", "time", "guests", "status"]
+    },
+    "Order": {
+      "title": "Order",
+      "description": "POS order with frozen currency, recipe COGS, discount, service charge, tax, and payment summary.",
+      "type": "object",
+      "properties": {
+        "orderNumber": { "type": "string", "maxLength": 40 },
+        "branchId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 64 },
+        "source": { "type": "string", "enum": ["pos", "online"] },
+        "orderType": { "type": "string", "enum": ["dine_in", "takeaway", "delivery"] },
+        "tableId": { "type": "string", "maxLength": 64 },
+        "tableName": { "type": "string", "maxLength": 60 },
+        "guestCount": { "type": "number" },
+        "customerId": { "type": "string", "maxLength": 64 },
+        "customerName": { "type": "string", "maxLength": 120 },
+        "customerPhone": { "type": "string", "maxLength": 40 },
+        "items": { "type": "array" },
+        "currency": { "type": "string", "enum": ["LAK", "THB", "USD"] },
+        "exchangeRatesSnapshot": { "type": "object" },
+        "subtotal": { "type": "number" },
+        "discountAmount": { "type": "number" },
+        "serviceChargeAmount": { "type": "number" },
+        "taxAmount": { "type": "number" },
+        "netTotal": { "type": "number" },
+        "paidAmount": { "type": "number" },
+        "dueAmount": { "type": "number" },
+        "cogsCost": { "type": "number" },
+        "status": { "type": "string", "enum": ["open", "sent", "completed", "cancelled"] },
+        "paymentStatus": { "type": "string", "enum": ["unpaid", "partial", "pending_verification", "paid"] },
+        "paidByOrderId": { "type": "string", "maxLength": 64 },
+        "paidByTableId": { "type": "string", "maxLength": 64 },
+        "paidByTableName": { "type": "string", "maxLength": 60 },
+        "sponsoredNote": { "type": "string", "maxLength": 160 },
+        "clientRequestId": { "type": "string", "maxLength": 80 },
+        "scheduledForMs": { "type": "number" },
+        "reservationId": { "type": "string", "maxLength": 64 },
+        "reservationDate": { "type": "string", "maxLength": 20 },
+        "reservationTime": { "type": "string", "maxLength": 20 },
+        "alertMinutesBefore": { "type": "number" },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["orderNumber", "branchId", "source", "orderType", "items", "currency", "netTotal", "paidAmount", "dueAmount", "status", "paymentStatus", "createdAt"]
+    },
+    "OnlineOrder": {
+      "title": "OnlineOrder",
+      "description": "Public customer online order with tracking status and manual payment verification.",
+      "type": "object",
+      "properties": {
+        "orderNumber": { "type": "string", "maxLength": 40 },
+        "branchId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 64 },
+        "orderType": { "type": "string", "enum": ["pickup", "delivery"] },
+        "customerName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "customerPhone": { "type": "string", "minLength": 4, "maxLength": 40 },
+        "deliveryVillage": { "type": "string", "maxLength": 100 },
+        "deliveryDistrict": { "type": "string", "maxLength": 100 },
+        "deliveryAddress": { "type": "string", "maxLength": 240 },
+        "items": { "type": "array" },
+        "currency": { "type": "string", "enum": ["LAK", "THB", "USD"] },
+        "exchangeRatesSnapshot": { "type": "object" },
+        "subtotal": { "type": "number" },
+        "netTotal": { "type": "number" },
+        "paymentMethod": { "type": "string", "enum": ["cash", "bank_transfer", "qr"] },
+        "paymentReference": { "type": "string", "maxLength": 120 },
+        "paymentStatus": { "type": "string", "enum": ["unpaid", "pending_verification", "verified"] },
+        "status": { "type": "string", "enum": ["received", "confirmed", "preparing", "ready", "delivering", "completed", "cancelled"] },
+        "linkedOrderId": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["orderNumber", "branchId", "orderType", "customerName", "customerPhone", "items", "currency", "netTotal", "paymentMethod", "paymentStatus", "status", "createdAt"]
+    },
+    "KitchenTicket": {
+      "title": "KitchenTicket",
+      "description": "KDS station ticket for Kitchen, Coffee Bar, or Dessert station.",
+      "type": "object",
+      "properties": {
+        "ticketNumber": { "type": "string", "maxLength": 40 },
+        "branchId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 64 },
+        "orderId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 64 },
+        "orderNumber": { "type": "string", "maxLength": 40 },
+        "source": { "type": "string", "enum": ["pos", "online"] },
+        "tableName": { "type": "string", "maxLength": 80 },
+        "station": { "type": "string", "enum": ["kitchen", "bar", "dessert"] },
+        "items": { "type": "array" },
+        "status": { "type": "string", "enum": ["pending", "preparing", "ready"] },
+        "printed": { "type": "boolean" },
+        "scheduledForMs": { "type": "number" },
+        "bookedAtMs": { "type": "number" },
+        "reservationId": { "type": "string", "maxLength": 64 },
+        "reservationNumber": { "type": "string", "maxLength": 40 },
+        "reservationDate": { "type": "string", "maxLength": 20 },
+        "reservationTime": { "type": "string", "maxLength": 20 },
+        "guestCount": { "type": "number" },
+        "alertMinutesBefore": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ticketNumber", "branchId", "orderId", "station", "items", "status", "printed", "createdAt"]
+    },
+    "Payment": {
+      "title": "Payment",
+      "description": "Manual payment transaction record (Cash / Bank Transfer / QR) with verification state.",
+      "type": "object",
+      "properties": {
+        "branchId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 64 },
+        "orderId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 64 },
+        "orderNumber": { "type": "string", "maxLength": 40 },
+        "accountId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 64 },
+        "method": { "type": "string", "enum": ["cash", "bank_transfer", "qr"] },
+        "currency": { "type": "string", "enum": ["LAK", "THB", "USD"] },
+        "amount": { "type": "number" },
+        "exchangeRate": { "type": "number" },
+        "baseAmount": { "type": "number" },
+        "cashTendered": { "type": "number" },
+        "changeAmount": { "type": "number" },
+        "reference": { "type": "string", "maxLength": 120 },
+        "status": { "type": "string", "enum": ["pending_verification", "verified", "refunded"] },
+        "verifiedBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["branchId", "orderId", "accountId", "method", "currency", "amount", "baseAmount", "status", "createdAt"]
+    },
+    "Account": {
+      "title": "Account",
+      "description": "Cash Drawer, Bank, QR/E-Wallet, and Petty Cash accounts.",
+      "type": "object",
+      "properties": {
+        "branchId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 64 },
+        "name": { "type": "string", "maxLength": 100 },
+        "nameLo": { "type": "string", "maxLength": 100 },
+        "type": { "type": "string", "enum": ["cash_drawer", "bank", "qr", "petty_cash"] },
+        "currency": { "type": "string", "enum": ["LAK", "THB", "USD"] },
+        "initialBalance": { "type": "number" },
+        "balance": { "type": "number" }
+      },
+      "required": ["branchId", "name", "type", "currency", "balance"]
+    },
+    "CashShift": {
+      "title": "CashShift",
+      "description": "Cash register shift open/close reconciliation.",
+      "type": "object",
+      "properties": {
+        "branchId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 64 },
+        "accountId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 64 },
+        "shiftDate": { "type": "string", "maxLength": 20 },
+        "shiftMonth": { "type": "string", "maxLength": 20 },
+        "openedBy": { "type": "string", "maxLength": 120 },
+        "closedBy": { "type": "string", "maxLength": 120 },
+        "openingFloat": { "type": "number" },
+        "expectedCash": { "type": "number" },
+        "countedCash": { "type": "number" },
+        "variance": { "type": "number" },
+        "status": { "type": "string", "enum": ["open", "closed"] },
+        "openedAt": { "type": "string", "format": "date-time" },
+        "closedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["branchId", "accountId", "openedBy", "openingFloat", "status", "openedAt"]
+    },
+    "Expense": {
+      "title": "Expense",
+      "description": "Operating expense record linked to an account.",
+      "type": "object",
+      "properties": {
+        "branchId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 64 },
+        "category": { "type": "string", "enum": ["ingredients", "payroll", "rent", "electricity", "water", "internet", "repair", "marketing", "other"] },
+        "description": { "type": "string", "maxLength": 240 },
+        "amount": { "type": "number" },
+        "currency": { "type": "string", "enum": ["LAK", "THB", "USD"] },
+        "baseAmount": { "type": "number" },
+        "accountId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 64 },
+        "expenseMonth": { "type": "string", "maxLength": 20 },
+        "paidDate": { "type": "string", "maxLength": 20 },
+        "referenceId": { "type": "string", "maxLength": 64 },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["branchId", "category", "description", "amount", "baseAmount", "accountId", "createdAt"]
+    },
+    "Employee": {
+      "title": "Employee",
+      "description": "Staff HR profile and compensation rate.",
+      "type": "object",
+      "properties": {
+        "branchId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 64 },
+        "name": { "type": "string", "maxLength": 120 },
+        "position": { "type": "string", "maxLength": 80 },
+        "phone": { "type": "string", "maxLength": 40 },
+        "baseSalary": { "type": "number" },
+        "advanceBalance": { "type": "number" },
+        "isActive": { "type": "boolean" }
+      },
+      "required": ["branchId", "name", "position", "baseSalary", "isActive"]
+    },
+    "Attendance": {
+      "title": "Attendance",
+      "description": "Daily shift attendance, late, leave, and overtime log.",
+      "type": "object",
+      "properties": {
+        "branchId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 64 },
+        "employeeId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 64 },
+        "date": { "type": "string", "maxLength": 20 },
+        "clockIn": { "type": "string", "maxLength": 20 },
+        "clockOut": { "type": "string", "maxLength": 20 },
+        "status": { "type": "string", "enum": ["present", "late", "absent", "leave"] },
+        "otHours": { "type": "number" }
+      },
+      "required": ["branchId", "employeeId", "date", "status"]
+    },
+    "Payroll": {
+      "title": "Payroll",
+      "description": "Monthly payroll slip accounting for OT, bonus, advance deduction (no double counting), and net payout.",
+      "type": "object",
+      "properties": {
+        "branchId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 64 },
+        "employeeId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 64 },
+        "employeeName": { "type": "string", "maxLength": 120 },
+        "period": { "type": "string", "maxLength": 20 },
+        "paidDate": { "type": "string", "maxLength": 20 },
+        "baseSalary": { "type": "number" },
+        "otHours": { "type": "number" },
+        "otPay": { "type": "number" },
+        "bonus": { "type": "number" },
+        "advanceDeducted": { "type": "number" },
+        "otherDeductions": { "type": "number" },
+        "netPay": { "type": "number" },
+        "status": { "type": "string", "enum": ["draft", "paid"] },
+        "paidAccountId": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["branchId", "employeeId", "period", "baseSalary", "netPay", "status", "createdAt"]
+    },
+    "Customer": {
+      "title": "Customer",
+      "description": "Customer profile for loyalty and order tracking.",
+      "type": "object",
+      "properties": {
+        "branchId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 64 },
+        "name": { "type": "string", "maxLength": 120 },
+        "phone": { "type": "string", "maxLength": 40 },
+        "points": { "type": "number" },
+        "totalSpent": { "type": "number" }
+      },
+      "required": ["branchId", "name", "phone"]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Immutable audit trail for price edits, voids, refunds, stock adjustments, and role changes.",
+      "type": "object",
+      "properties": {
+        "branchId": { "type": "string", "maxLength": 64 },
+        "actorUid": { "type": "string", "maxLength": 128 },
+        "actorEmail": { "type": "string", "maxLength": 160 },
+        "action": { "type": "string", "maxLength": 80 },
+        "entityType": { "type": "string", "maxLength": 60 },
+        "entityId": { "type": "string", "maxLength": 80 },
+        "details": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["branchId", "actorUid", "action", "entityType", "entityId", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/businessSettings/{settingId}": { "schema": { "$ref": "#/entities/BusinessSettings" }, "description": "Business settings" },
+    "/branches/{branchId}": { "schema": { "$ref": "#/entities/Branch" }, "description": "Store branches" },
+    "/users/{uid}": { "schema": { "$ref": "#/entities/UserProfile" }, "description": "Staff user accounts and RBAC" },
+    "/staffInvites/{inviteId}": { "schema": { "$ref": "#/entities/StaffInvite" }, "description": "Pending staff email invites" },
+    "/categories/{categoryId}": { "schema": { "$ref": "#/entities/Category" }, "description": "Menu categories" },
+    "/modifierGroups/{groupId}": { "schema": { "$ref": "#/entities/ModifierGroup" }, "description": "Product modifier groups" },
+    "/products/{productId}": { "schema": { "$ref": "#/entities/Product" }, "description": "Menu products" },
+    "/recipes/{recipeId}": { "schema": { "$ref": "#/entities/Recipe" }, "description": "Product recipes" },
+    "/ingredients/{ingredientId}": { "schema": { "$ref": "#/entities/Ingredient" }, "description": "Inventory ingredients & packaging" },
+    "/stockMovements/{movementId}": { "schema": { "$ref": "#/entities/StockMovement" }, "description": "Stock movement ledger" },
+    "/suppliers/{supplierId}": { "schema": { "$ref": "#/entities/Supplier" }, "description": "Suppliers" },
+    "/purchaseOrders/{poId}": { "schema": { "$ref": "#/entities/PurchaseOrder" }, "description": "Purchase orders" },
+    "/goodsReceipts/{grId}": { "schema": { "$ref": "#/entities/GoodsReceipt" }, "description": "Goods receipts" },
+    "/tables/{tableId}": { "schema": { "$ref": "#/entities/DiningTable" }, "description": "Tables and floor plan" },
+    "/publicTables/{tableId}": { "schema": { "$ref": "#/entities/PublicTable" }, "description": "Public non-PII table availability mirror" },
+    "/tableReservations/{reservationId}": { "schema": { "$ref": "#/entities/TableReservation" }, "description": "Customer advance table reservations" },
+    "/publicTableSlots/{slotId}": { "schema": { "$ref": "#/entities/PublicTableSlot" }, "description": "Non-PII public table reservation time slots" },
+    "/orders/{orderId}": { "schema": { "$ref": "#/entities/Order" }, "description": "POS and confirmed orders" },
+    "/onlineOrders/{orderId}": { "schema": { "$ref": "#/entities/OnlineOrder" }, "description": "Customer online orders" },
+    "/kitchenTickets/{ticketId}": { "schema": { "$ref": "#/entities/KitchenTicket" }, "description": "KDS station tickets" },
+    "/payments/{paymentId}": { "schema": { "$ref": "#/entities/Payment" }, "description": "Payment receipts" },
+    "/accounts/{accountId}": { "schema": { "$ref": "#/entities/Account" }, "description": "Cash, Bank, and QR accounts" },
+    "/cashShifts/{shiftId}": { "schema": { "$ref": "#/entities/CashShift" }, "description": "Cash register shifts" },
+    "/expenses/{expenseId}": { "schema": { "$ref": "#/entities/Expense" }, "description": "Operating expenses" },
+    "/employees/{employeeId}": { "schema": { "$ref": "#/entities/Employee" }, "description": "Staff HR records" },
+    "/attendance/{attendanceId}": { "schema": { "$ref": "#/entities/Attendance" }, "description": "Staff attendance" },
+    "/payroll/{payrollId}": { "schema": { "$ref": "#/entities/Payroll" }, "description": "Payroll slips" },
+    "/customers/{customerId}": { "schema": { "$ref": "#/entities/Customer" }, "description": "Customer directory" },
+    "/auditLogs/{logId}": { "schema": { "$ref": "#/entities/AuditLog" }, "description": "Immutable audit logs" },
+    "/uatChecklist/{docId}": { "schema": { "$ref": "#/entities/AuditLog" }, "description": "UAT checklist state" }
+  }
+}

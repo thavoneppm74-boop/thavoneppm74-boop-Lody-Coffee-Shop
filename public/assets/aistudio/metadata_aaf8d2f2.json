@@ -1,0 +1,8 @@
+{
+  "name": "SabaiBistro & Café — Restaurant & Café Management System",
+  "description": "ລະບົບບໍລິຫານຈັດການຮ້ານອາຫານ ແລະ ຮ້ານກາເຟຄົບວົງຈອນ ຫຼາຍສາຂາ ຫຼາຍສະກຸນເງິນ (POS, KDS, Inventory, Purchasing, Finance, Payroll & Online Ordering).",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

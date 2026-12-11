@@ -1,0 +1,1255 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Default-Deny Safety Net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ---------------------------------------------------------
+    // Core Helpers (Denial-of-Wallet Ordering: Auth -> Static -> DB)
+    // ---------------------------------------------------------
+    function isSignedIn() {
+      return request.auth != null;
+    }
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_-]+$');
+    }
+    function incoming() {
+      return request.resource.data;
+    }
+    function existing() {
+      return resource.data;
+    }
+    function str(val, maxLen) {
+      return val is string && val.size() <= maxLen;
+    }
+    function nonEmptyStr(val, maxLen) {
+      return val is string && val.size() >= 1 && val.size() <= maxLen;
+    }
+    function num(val) {
+      return val is int || val is float;
+    }
+    function nonNeg(val) {
+      return (val is int || val is float) && val >= 0;
+    }
+    function boundedList(val, maxLen) {
+      return val is list && val.size() <= maxLen;
+    }
+    function emailKey(email) {
+      return email.lower().replace('[^a-z0-9_-]', '_');
+    }
+
+    // Bootstrapped Owner (Verified Email Only)
+    function isBootstrappedOwner() {
+      return isVerified()
+        && 'email' in request.auth.token
+        && request.auth.token.email is string
+        && request.auth.token.email.lower() == 'thaprovcoor@gmail.com';
+    }
+
+    function userDocExists() {
+      return exists(/databases/$(database)/documents/users/$(request.auth.uid));
+    }
+    function userDoc() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+    }
+    function isActiveStaff() {
+      return isVerified() && userDocExists() && userDoc().isActive == true;
+    }
+    function isOwner() {
+      return isBootstrappedOwner() || (isActiveStaff() && userDoc().role == 'owner');
+    }
+    function canAccessBranch(branchId) {
+      return isOwner() || (
+        isActiveStaff() &&
+        (userDoc().branchId == 'all' || userDoc().branchId == branchId)
+      );
+    }
+    function hasPerm(moduleKey, actionKey) {
+      return isOwner() || (
+        isActiveStaff() &&
+        'permissions' in userDoc() &&
+        userDoc().permissions is map &&
+        moduleKey in userDoc().permissions &&
+        userDoc().permissions[moduleKey] is map &&
+        actionKey in userDoc().permissions[moduleKey] &&
+        userDoc().permissions[moduleKey][actionKey] == true
+      );
+    }
+
+    // ---------------------------------------------------------
+    // Validation Blueprints
+    // ---------------------------------------------------------
+    function isValidPermissionsMap(p) {
+      return p is map && p.keys().hasOnly([
+        'dashboard', 'pos', 'tables', 'kds', 'menu', 'recipes',
+        'inventory', 'purchasing', 'finance', 'employees',
+        'online_orders', 'reports', 'settings'
+      ]);
+    }
+
+    function isValidBusinessSettings(d) {
+      return d.keys().hasAll(['businessName', 'businessNameLo', 'baseCurrency', 'exchangeRates', 'taxRate', 'serviceChargeRate', 'updatedByUid', 'createdAt', 'updatedAt'])
+        && d.keys().hasOnly(['businessName', 'businessNameLo', 'tagline', 'baseCurrency', 'exchangeRates', 'taxRate', 'serviceChargeRate', 'receiptFooter', 'printerConfig', 'updatedByUid', 'createdAt', 'updatedAt'])
+        && nonEmptyStr(d.businessName, 120)
+        && nonEmptyStr(d.businessNameLo, 120)
+        && (!('tagline' in d) || str(d.tagline, 200))
+        && d.baseCurrency in ['LAK', 'THB', 'USD']
+        && d.exchangeRates is map
+        && d.exchangeRates.keys().hasAll(['LAK', 'THB', 'USD'])
+        && d.exchangeRates.keys().hasOnly(['LAK', 'THB', 'USD'])
+        && nonNeg(d.exchangeRates.LAK)
+        && nonNeg(d.exchangeRates.THB)
+        && nonNeg(d.exchangeRates.USD)
+        && nonNeg(d.taxRate) && d.taxRate <= 50
+        && nonNeg(d.serviceChargeRate) && d.serviceChargeRate <= 50
+        && (!('receiptFooter' in d) || str(d.receiptFooter, 300))
+        && (!('printerConfig' in d) || d.printerConfig is map)
+        && isValidId(d.updatedByUid)
+        && d.createdAt is timestamp
+        && d.updatedAt is timestamp;
+    }
+
+    function isValidBranch(d) {
+      return d.keys().hasAll(['code', 'name', 'nameLo', 'isActive', 'createdAt', 'updatedAt'])
+        && d.keys().hasOnly(['code', 'name', 'nameLo', 'address', 'phone', 'openHours', 'isActive', 'createdAt', 'updatedAt'])
+        && nonEmptyStr(d.code, 32)
+        && nonEmptyStr(d.name, 120)
+        && nonEmptyStr(d.nameLo, 120)
+        && (!('address' in d) || str(d.address, 250))
+        && (!('phone' in d) || str(d.phone, 40))
+        && (!('openHours' in d) || str(d.openHours, 80))
+        && d.isActive is bool
+        && d.createdAt is timestamp
+        && d.updatedAt is timestamp;
+    }
+
+    function isValidUser(d) {
+      return d.keys().hasAll(['uid', 'email', 'displayName', 'role', 'branchId', 'isActive', 'permissions', 'createdAt', 'updatedAt'])
+        && d.keys().hasOnly(['uid', 'email', 'displayName', 'role', 'branchId', 'isActive', 'permissions', 'createdAt', 'updatedAt'])
+        && isValidId(d.uid)
+        && nonEmptyStr(d.email, 160)
+        && nonEmptyStr(d.displayName, 120)
+        && d.role in ['owner', 'manager', 'cashier', 'kitchen', 'store', 'accountant']
+        && isValidId(d.branchId) && d.branchId.size() <= 64
+        && d.isActive is bool
+        && isValidPermissionsMap(d.permissions)
+        && d.createdAt is timestamp
+        && d.updatedAt is timestamp;
+    }
+
+    function isValidStaffInvite(d) {
+      return d.keys().hasAll(['email', 'displayName', 'role', 'branchId', 'isActive', 'permissions', 'createdByUid', 'createdAt', 'updatedAt'])
+        && d.keys().hasOnly(['email', 'displayName', 'role', 'branchId', 'isActive', 'permissions', 'createdByUid', 'createdAt', 'updatedAt'])
+        && nonEmptyStr(d.email, 160)
+        && nonEmptyStr(d.displayName, 120)
+        && d.role in ['owner', 'manager', 'cashier', 'kitchen', 'store', 'accountant']
+        && isValidId(d.branchId) && d.branchId.size() <= 64
+        && d.isActive is bool
+        && isValidPermissionsMap(d.permissions)
+        && isValidId(d.createdByUid)
+        && d.createdAt is timestamp
+        && d.updatedAt is timestamp;
+    }
+
+    function isValidCategory(d) {
+      return d.keys().hasAll(['name', 'nameLo', 'sortOrder', 'isActive', 'createdAt', 'updatedAt'])
+        && d.keys().hasOnly(['name', 'nameLo', 'sortOrder', 'isActive', 'createdAt', 'updatedAt'])
+        && nonEmptyStr(d.name, 80)
+        && nonEmptyStr(d.nameLo, 80)
+        && num(d.sortOrder)
+        && d.isActive is bool
+        && d.createdAt is timestamp
+        && d.updatedAt is timestamp;
+    }
+
+    function isValidModifierGroup(d) {
+      return d.keys().hasAll(['name', 'nameLo', 'required', 'multiSelect', 'options', 'createdAt', 'updatedAt'])
+        && d.keys().hasOnly(['name', 'nameLo', 'required', 'multiSelect', 'options', 'createdAt', 'updatedAt'])
+        && nonEmptyStr(d.name, 80)
+        && nonEmptyStr(d.nameLo, 80)
+        && d.required is bool
+        && d.multiSelect is bool
+        && boundedList(d.options, 30)
+        && (d.options.size() == 0 || d.options[0] is map)
+        && d.createdAt is timestamp
+        && d.updatedAt is timestamp;
+    }
+
+    function isValidProduct(d) {
+      return d.keys().hasAll(['sku', 'name', 'nameLo', 'categoryId', 'station', 'price', 'cost', 'showOnline', 'isActive', 'createdAt', 'updatedAt'])
+        && d.keys().hasOnly(['sku', 'name', 'nameLo', 'description', 'categoryId', 'station', 'price', 'cost', 'imageUrl', 'modifierGroupIds', 'branchOverrides', 'showOnline', 'isActive', 'createdAt', 'updatedAt'])
+        && nonEmptyStr(d.sku, 40)
+        && nonEmptyStr(d.name, 120)
+        && nonEmptyStr(d.nameLo, 120)
+        && (!('description' in d) || str(d.description, 300))
+        && isValidId(d.categoryId) && d.categoryId.size() <= 64
+        && d.station in ['kitchen', 'bar', 'dessert']
+        && nonNeg(d.price)
+        && nonNeg(d.cost)
+        && (!('imageUrl' in d) || str(d.imageUrl, 120000))
+        && (!('modifierGroupIds' in d) || (boundedList(d.modifierGroupIds, 20) && (d.modifierGroupIds.size() == 0 || isValidId(d.modifierGroupIds[0]))))
+        && (!('branchOverrides' in d) || d.branchOverrides is map)
+        && d.showOnline is bool
+        && d.isActive is bool
+        && d.createdAt is timestamp
+        && d.updatedAt is timestamp;
+    }
+
+    function isValidRecipe(d) {
+      return d.keys().hasAll(['productId', 'items', 'totalCost', 'createdAt', 'updatedAt'])
+        && d.keys().hasOnly(['productId', 'items', 'totalCost', 'note', 'createdAt', 'updatedAt'])
+        && isValidId(d.productId) && d.productId.size() <= 64
+        && boundedList(d.items, 40)
+        && (d.items.size() == 0 || d.items[0] is map)
+        && nonNeg(d.totalCost)
+        && (!('note' in d) || str(d.note, 300))
+        && d.createdAt is timestamp
+        && d.updatedAt is timestamp;
+    }
+
+    function isValidIngredient(d) {
+      return d.keys().hasAll(['sku', 'name', 'nameLo', 'category', 'baseUnit', 'purchaseUnit', 'conversionFactor', 'minStock', 'wacCostPerBaseUnit', 'branchStocks', 'batches', 'createdAt', 'updatedAt'])
+        && d.keys().hasOnly(['sku', 'name', 'nameLo', 'category', 'baseUnit', 'purchaseUnit', 'conversionFactor', 'minStock', 'wacCostPerBaseUnit', 'branchStocks', 'batches', 'kitchenStatus', 'createdAt', 'updatedAt'])
+        && nonEmptyStr(d.sku, 40)
+        && nonEmptyStr(d.name, 120)
+        && nonEmptyStr(d.nameLo, 120)
+        && str(d.category, 60)
+        && d.baseUnit in ['g', 'ml', 'piece']
+        && d.purchaseUnit in ['kg', 'L', 'box', 'bag', 'piece']
+        && num(d.conversionFactor) && d.conversionFactor > 0
+        && nonNeg(d.minStock)
+        && nonNeg(d.wacCostPerBaseUnit)
+        && d.branchStocks is map
+        && boundedList(d.batches, 100)
+        && (d.batches.size() == 0 || d.batches[0] is map)
+        && (!('kitchenStatus' in d) || d.kitchenStatus in ['ok', 'low', 'out'])
+        && d.createdAt is timestamp
+        && d.updatedAt is timestamp;
+    }
+
+    function isValidStockMovement(d) {
+      return d.keys().hasAll(['branchId', 'ingredientId', 'ingredientName', 'type', 'qtyBase', 'unitCost', 'createdByUid', 'createdAt'])
+        && d.keys().hasOnly(['branchId', 'ingredientId', 'ingredientName', 'type', 'qtyBase', 'unitCost', 'referenceId', 'note', 'createdByUid', 'createdAt'])
+        && isValidId(d.branchId) && d.branchId.size() <= 64
+        && isValidId(d.ingredientId) && d.ingredientId.size() <= 64
+        && nonEmptyStr(d.ingredientName, 120)
+        && d.type in ['receive', 'issue', 'transfer_in', 'transfer_out', 'count_adjust', 'spoilage', 'sale_deduct']
+        && num(d.qtyBase)
+        && nonNeg(d.unitCost)
+        && (!('referenceId' in d) || str(d.referenceId, 64))
+        && (!('note' in d) || str(d.note, 240))
+        && isValidId(d.createdByUid)
+        && d.createdAt is timestamp;
+    }
+
+    function isValidSupplier(d) {
+      return d.keys().hasAll(['name', 'balanceDue', 'isActive', 'createdAt', 'updatedAt'])
+        && d.keys().hasOnly(['name', 'phone', 'email', 'address', 'balanceDue', 'isActive', 'createdAt', 'updatedAt'])
+        && nonEmptyStr(d.name, 120)
+        && (!('phone' in d) || str(d.phone, 40))
+        && (!('email' in d) || str(d.email, 160))
+        && (!('address' in d) || str(d.address, 240))
+        && nonNeg(d.balanceDue)
+        && d.isActive is bool
+        && d.createdAt is timestamp
+        && d.updatedAt is timestamp;
+    }
+
+    function isValidPurchaseOrder(d) {
+      return d.keys().hasAll(['poNumber', 'branchId', 'supplierId', 'supplierName', 'items', 'totalAmount', 'receivedAmount', 'paidAmount', 'status', 'createdByUid', 'createdAt', 'updatedAt'])
+        && d.keys().hasOnly(['poNumber', 'branchId', 'supplierId', 'supplierName', 'items', 'totalAmount', 'receivedAmount', 'paidAmount', 'status', 'note', 'createdByUid', 'createdAt', 'updatedAt'])
+        && nonEmptyStr(d.poNumber, 40)
+        && isValidId(d.branchId) && d.branchId.size() <= 64
+        && isValidId(d.supplierId) && d.supplierId.size() <= 64
+        && nonEmptyStr(d.supplierName, 120)
+        && boundedList(d.items, 80) && d.items.size() > 0 && d.items[0] is map
+        && nonNeg(d.totalAmount)
+        && nonNeg(d.receivedAmount)
+        && nonNeg(d.paidAmount)
+        && d.status in ['draft', 'ordered', 'partial_received', 'received', 'cancelled']
+        && (!('note' in d) || str(d.note, 300))
+        && isValidId(d.createdByUid)
+        && d.createdAt is timestamp
+        && d.updatedAt is timestamp;
+    }
+
+    function isValidGoodsReceipt(d) {
+      return d.keys().hasAll(['grNumber', 'poId', 'branchId', 'items', 'totalValue', 'receivedByUid', 'createdAt'])
+        && d.keys().hasOnly(['grNumber', 'poId', 'branchId', 'items', 'totalValue', 'note', 'receivedByUid', 'createdAt'])
+        && nonEmptyStr(d.grNumber, 40)
+        && isValidId(d.poId) && d.poId.size() <= 64
+        && isValidId(d.branchId) && d.branchId.size() <= 64
+        && boundedList(d.items, 80) && d.items.size() > 0 && d.items[0] is map
+        && nonNeg(d.totalValue)
+        && (!('note' in d) || str(d.note, 300))
+        && isValidId(d.receivedByUid)
+        && d.createdAt is timestamp;
+    }
+
+    function isValidDiningTable(d) {
+      return d.keys().hasAll(['branchId', 'code', 'name', 'zone', 'seats', 'status', 'posX', 'posY', 'createdAt', 'updatedAt'])
+        && d.keys().hasOnly(['branchId', 'code', 'name', 'zone', 'seats', 'actualGuests', 'occupiedAtMs', 'status', 'posX', 'posY', 'currentOrderId', 'reservation', 'createdAt', 'updatedAt'])
+        && isValidId(d.branchId) && d.branchId.size() <= 64
+        && nonEmptyStr(d.code, 20)
+        && nonEmptyStr(d.name, 60)
+        && nonEmptyStr(d.zone, 60)
+        && num(d.seats) && d.seats >= 1 && d.seats <= 40
+        && (!('actualGuests' in d) || (num(d.actualGuests) && d.actualGuests >= 0 && d.actualGuests <= 100))
+        && (!('occupiedAtMs' in d) || nonNeg(d.occupiedAtMs))
+        && d.status in ['available', 'occupied', 'reserved', 'billing', 'cleaning']
+        && nonNeg(d.posX)
+        && nonNeg(d.posY)
+        && (!('currentOrderId' in d) || str(d.currentOrderId, 64))
+        && (!('reservation' in d) || d.reservation is map)
+        && d.createdAt is timestamp
+        && d.updatedAt is timestamp;
+    }
+
+    function isValidPublicTable(d) {
+      return d.keys().hasAll(['branchId', 'code', 'name', 'zone', 'seats', 'status', 'createdAt', 'updatedAt'])
+        && d.keys().hasOnly(['branchId', 'code', 'name', 'zone', 'seats', 'status', 'reservedDate', 'reservedTime', 'reservedGuests', 'createdAt', 'updatedAt'])
+        && isValidId(d.branchId) && d.branchId.size() <= 64
+        && nonEmptyStr(d.code, 20)
+        && nonEmptyStr(d.name, 60)
+        && nonEmptyStr(d.zone, 60)
+        && num(d.seats) && d.seats >= 1 && d.seats <= 40
+        && d.status in ['available', 'occupied', 'reserved', 'billing', 'cleaning']
+        && (!('reservedDate' in d) || str(d.reservedDate, 20))
+        && (!('reservedTime' in d) || str(d.reservedTime, 20))
+        && (!('reservedGuests' in d) || (num(d.reservedGuests) && d.reservedGuests >= 0 && d.reservedGuests <= 40))
+        && d.createdAt is timestamp
+        && d.updatedAt is timestamp;
+    }
+
+    function isValidTableReservation(d) {
+      return d.keys().hasAll(['reservationNumber', 'branchId', 'tableId', 'tableCode', 'tableName', 'zone', 'guestName', 'guestPhone', 'date', 'time', 'guests', 'status', 'createdAt', 'updatedAt'])
+        && d.keys().hasOnly(['reservationNumber', 'branchId', 'tableId', 'tableCode', 'tableName', 'zone', 'guestName', 'guestPhone', 'date', 'time', 'guests', 'note', 'preOrderItems', 'preOrderTotal', 'preOrderCurrency', 'linkedOrderId', 'alertMinutesBefore', 'status', 'createdAt', 'updatedAt'])
+        && nonEmptyStr(d.reservationNumber, 40)
+        && isValidId(d.branchId) && d.branchId.size() <= 64
+        && isValidId(d.tableId) && d.tableId.size() <= 64
+        && nonEmptyStr(d.tableCode, 20)
+        && nonEmptyStr(d.tableName, 60)
+        && nonEmptyStr(d.zone, 60)
+        && nonEmptyStr(d.guestName, 120)
+        && nonEmptyStr(d.guestPhone, 40) && d.guestPhone.size() >= 4
+        && nonEmptyStr(d.date, 20)
+        && nonEmptyStr(d.time, 20)
+        && num(d.guests) && d.guests >= 1 && d.guests <= 40
+        && (!('note' in d) || str(d.note, 300))
+        && (!('preOrderItems' in d) || boundedList(d.preOrderItems, 50))
+        && (!('preOrderTotal' in d) || nonNeg(d.preOrderTotal))
+        && (!('preOrderCurrency' in d) || d.preOrderCurrency in ['LAK', 'THB', 'USD'])
+        && (!('linkedOrderId' in d) || str(d.linkedOrderId, 64))
+        && (!('alertMinutesBefore' in d) || (num(d.alertMinutesBefore) && d.alertMinutesBefore >= 5 && d.alertMinutesBefore <= 1440))
+        && d.status in ['pending', 'confirmed', 'seated', 'completed', 'cancelled']
+        && d.createdAt is timestamp
+        && d.updatedAt is timestamp;
+    }
+
+    function isValidPublicTableSlot(d) {
+      return d.keys().hasAll(['branchId', 'tableId', 'date', 'time', 'guests', 'status', 'createdAt', 'updatedAt'])
+        && d.keys().hasOnly(['branchId', 'tableId', 'date', 'time', 'guests', 'hasPreOrder', 'status', 'createdAt', 'updatedAt'])
+        && isValidId(d.branchId) && d.branchId.size() <= 64
+        && isValidId(d.tableId) && d.tableId.size() <= 64
+        && nonEmptyStr(d.date, 20)
+        && nonEmptyStr(d.time, 20)
+        && num(d.guests) && d.guests >= 1 && d.guests <= 40
+        && (!('hasPreOrder' in d) || d.hasPreOrder is bool)
+        && d.status in ['pending', 'confirmed', 'seated', 'completed', 'cancelled']
+        && d.createdAt is timestamp
+        && d.updatedAt is timestamp;
+    }
+
+    function isValidOrder(d) {
+      return d.keys().hasAll(['orderNumber', 'branchId', 'source', 'orderType', 'items', 'currency', 'exchangeRatesSnapshot', 'subtotal', 'discountAmount', 'serviceChargeAmount', 'taxAmount', 'netTotal', 'paidAmount', 'dueAmount', 'cogsCost', 'status', 'paymentStatus', 'createdByUid', 'createdAt', 'updatedAt'])
+        && d.keys().hasOnly(['orderNumber', 'branchId', 'source', 'orderType', 'tableId', 'tableName', 'guestCount', 'customerId', 'customerName', 'customerPhone', 'deliveryAddress', 'items', 'currency', 'exchangeRatesSnapshot', 'subtotal', 'discountAmount', 'serviceChargeAmount', 'taxAmount', 'netTotal', 'paidAmount', 'dueAmount', 'cogsCost', 'status', 'paymentStatus', 'paidByOrderId', 'paidByTableId', 'paidByTableName', 'sponsoredNote', 'voidReason', 'clientRequestId', 'scheduledForMs', 'reservationId', 'reservationDate', 'reservationTime', 'alertMinutesBefore', 'createdByUid', 'createdAt', 'updatedAt'])
+        && nonEmptyStr(d.orderNumber, 40)
+        && isValidId(d.branchId) && d.branchId.size() <= 64
+        && d.source in ['pos', 'online']
+        && d.orderType in ['dine_in', 'takeaway', 'delivery']
+        && (!('tableId' in d) || str(d.tableId, 64))
+        && (!('tableName' in d) || str(d.tableName, 60))
+        && (!('guestCount' in d) || (num(d.guestCount) && d.guestCount >= 0 && d.guestCount <= 100))
+        && (!('customerId' in d) || str(d.customerId, 64))
+        && (!('customerName' in d) || str(d.customerName, 120))
+        && (!('customerPhone' in d) || str(d.customerPhone, 40))
+        && (!('deliveryAddress' in d) || str(d.deliveryAddress, 240))
+        && boundedList(d.items, 100) && (d.items.size() == 0 || d.items[0] is map)
+        && d.currency in ['LAK', 'THB', 'USD']
+        && d.exchangeRatesSnapshot is map
+        && nonNeg(d.subtotal)
+        && nonNeg(d.discountAmount)
+        && nonNeg(d.serviceChargeAmount)
+        && nonNeg(d.taxAmount)
+        && nonNeg(d.netTotal)
+        && nonNeg(d.paidAmount)
+        && nonNeg(d.dueAmount)
+        && nonNeg(d.cogsCost)
+        && d.status in ['open', 'sent', 'completed', 'cancelled']
+        && d.paymentStatus in ['unpaid', 'partial', 'pending_verification', 'paid']
+        && (!('paidByOrderId' in d) || str(d.paidByOrderId, 64))
+        && (!('paidByTableId' in d) || str(d.paidByTableId, 64))
+        && (!('paidByTableName' in d) || str(d.paidByTableName, 60))
+        && (!('sponsoredNote' in d) || str(d.sponsoredNote, 160))
+        && (!('voidReason' in d) || str(d.voidReason, 240))
+        && (!('clientRequestId' in d) || str(d.clientRequestId, 80))
+        && (!('scheduledForMs' in d) || nonNeg(d.scheduledForMs))
+        && (!('reservationId' in d) || str(d.reservationId, 64))
+        && (!('reservationDate' in d) || str(d.reservationDate, 20))
+        && (!('reservationTime' in d) || str(d.reservationTime, 20))
+        && (!('alertMinutesBefore' in d) || (num(d.alertMinutesBefore) && d.alertMinutesBefore >= 5 && d.alertMinutesBefore <= 1440))
+        && isValidId(d.createdByUid)
+        && d.createdAt is timestamp
+        && d.updatedAt is timestamp;
+    }
+
+    function isValidOnlineOrder(d) {
+      return d.keys().hasAll(['orderNumber', 'branchId', 'orderType', 'customerName', 'customerPhone', 'items', 'currency', 'exchangeRatesSnapshot', 'subtotal', 'netTotal', 'paymentMethod', 'paymentStatus', 'status', 'createdAt', 'updatedAt'])
+        && d.keys().hasOnly(['orderNumber', 'branchId', 'orderType', 'customerName', 'customerPhone', 'deliveryVillage', 'deliveryDistrict', 'deliveryAddress', 'note', 'items', 'currency', 'exchangeRatesSnapshot', 'subtotal', 'netTotal', 'paymentMethod', 'paymentReference', 'paymentStatus', 'status', 'linkedOrderId', 'createdAt', 'updatedAt'])
+        && nonEmptyStr(d.orderNumber, 40)
+        && isValidId(d.branchId) && d.branchId.size() <= 64
+        && d.orderType in ['pickup', 'delivery']
+        && nonEmptyStr(d.customerName, 120)
+        && nonEmptyStr(d.customerPhone, 40) && d.customerPhone.size() >= 4
+        && (!('deliveryVillage' in d) || str(d.deliveryVillage, 100))
+        && (!('deliveryDistrict' in d) || str(d.deliveryDistrict, 100))
+        && (!('deliveryAddress' in d) || str(d.deliveryAddress, 240))
+        && (!('note' in d) || str(d.note, 300))
+        && boundedList(d.items, 50) && d.items.size() > 0 && d.items[0] is map
+        && d.currency in ['LAK', 'THB', 'USD']
+        && d.exchangeRatesSnapshot is map
+        && nonNeg(d.subtotal)
+        && nonNeg(d.netTotal)
+        && d.paymentMethod in ['cash', 'bank_transfer', 'qr']
+        && (!('paymentReference' in d) || str(d.paymentReference, 120))
+        && d.paymentStatus in ['unpaid', 'pending_verification', 'verified']
+        && d.status in ['received', 'confirmed', 'preparing', 'ready', 'delivering', 'completed', 'cancelled']
+        && (!('linkedOrderId' in d) || str(d.linkedOrderId, 64))
+        && d.createdAt is timestamp
+        && d.updatedAt is timestamp;
+    }
+
+    function isValidKitchenTicket(d) {
+      return d.keys().hasAll(['ticketNumber', 'branchId', 'orderId', 'orderNumber', 'source', 'tableName', 'station', 'items', 'status', 'printed', 'createdAt', 'updatedAt'])
+        && d.keys().hasOnly(['ticketNumber', 'branchId', 'orderId', 'orderNumber', 'source', 'tableName', 'station', 'items', 'status', 'printed', 'scheduledForMs', 'bookedAtMs', 'reservationId', 'reservationNumber', 'reservationDate', 'reservationTime', 'guestCount', 'alertMinutesBefore', 'createdAt', 'updatedAt'])
+        && nonEmptyStr(d.ticketNumber, 40)
+        && isValidId(d.branchId) && d.branchId.size() <= 64
+        && isValidId(d.orderId) && d.orderId.size() <= 64
+        && nonEmptyStr(d.orderNumber, 40)
+        && d.source in ['pos', 'online']
+        && nonEmptyStr(d.tableName, 80)
+        && d.station in ['kitchen', 'bar', 'dessert']
+        && boundedList(d.items, 80) && d.items.size() > 0 && d.items[0] is map
+        && d.status in ['pending', 'preparing', 'ready']
+        && d.printed is bool
+        && (!('scheduledForMs' in d) || nonNeg(d.scheduledForMs))
+        && (!('bookedAtMs' in d) || nonNeg(d.bookedAtMs))
+        && (!('reservationId' in d) || str(d.reservationId, 64))
+        && (!('reservationNumber' in d) || str(d.reservationNumber, 40))
+        && (!('reservationDate' in d) || str(d.reservationDate, 20))
+        && (!('reservationTime' in d) || str(d.reservationTime, 20))
+        && (!('guestCount' in d) || (num(d.guestCount) && d.guestCount >= 0 && d.guestCount <= 100))
+        && (!('alertMinutesBefore' in d) || (num(d.alertMinutesBefore) && d.alertMinutesBefore >= 5 && d.alertMinutesBefore <= 1440))
+        && d.createdAt is timestamp
+        && d.updatedAt is timestamp;
+    }
+
+    function isValidPayment(d) {
+      return d.keys().hasAll(['branchId', 'orderId', 'orderNumber', 'accountId', 'method', 'currency', 'amount', 'exchangeRate', 'baseAmount', 'status', 'createdByUid', 'createdAt', 'updatedAt'])
+        && d.keys().hasOnly(['branchId', 'orderId', 'orderNumber', 'accountId', 'method', 'currency', 'amount', 'exchangeRate', 'baseAmount', 'cashTendered', 'changeAmount', 'reference', 'status', 'verifiedByUid', 'createdByUid', 'createdAt', 'updatedAt'])
+        && isValidId(d.branchId) && d.branchId.size() <= 64
+        && isValidId(d.orderId) && d.orderId.size() <= 64
+        && nonEmptyStr(d.orderNumber, 40)
+        && isValidId(d.accountId) && d.accountId.size() <= 64
+        && d.method in ['cash', 'bank_transfer', 'qr']
+        && d.currency in ['LAK', 'THB', 'USD']
+        && nonNeg(d.amount) && d.amount > 0
+        && num(d.exchangeRate) && d.exchangeRate > 0
+        && nonNeg(d.baseAmount) && d.baseAmount > 0
+        && (!('cashTendered' in d) || nonNeg(d.cashTendered))
+        && (!('changeAmount' in d) || nonNeg(d.changeAmount))
+        && (!('reference' in d) || str(d.reference, 120))
+        && d.status in ['pending_verification', 'verified', 'refunded']
+        && (!('verifiedByUid' in d) || str(d.verifiedByUid, 128))
+        && isValidId(d.createdByUid)
+        && d.createdAt is timestamp
+        && d.updatedAt is timestamp;
+    }
+
+    function isValidAccount(d) {
+      return d.keys().hasAll(['branchId', 'name', 'nameLo', 'type', 'currency', 'balance', 'createdAt', 'updatedAt'])
+        && d.keys().hasOnly(['branchId', 'name', 'nameLo', 'type', 'currency', 'initialBalance', 'balance', 'createdAt', 'updatedAt'])
+        && isValidId(d.branchId) && d.branchId.size() <= 64
+        && nonEmptyStr(d.name, 100)
+        && nonEmptyStr(d.nameLo, 100)
+        && d.type in ['cash_drawer', 'bank', 'qr', 'petty_cash']
+        && d.currency in ['LAK', 'THB', 'USD']
+        && (!('initialBalance' in d) || num(d.initialBalance))
+        && num(d.balance)
+        && d.createdAt is timestamp
+        && d.updatedAt is timestamp;
+    }
+
+    function isValidCashShift(d) {
+      return d.keys().hasAll(['branchId', 'accountId', 'openedByUid', 'openedByName', 'openingFloat', 'expectedCash', 'status', 'openedAt', 'updatedAt'])
+        && d.keys().hasOnly(['branchId', 'accountId', 'shiftDate', 'shiftMonth', 'openedByUid', 'openedByName', 'closedByUid', 'closedByName', 'openingFloat', 'cashIn', 'cashOut', 'expectedCash', 'countedCash', 'variance', 'note', 'status', 'openedAt', 'closedAt', 'updatedAt'])
+        && isValidId(d.branchId) && d.branchId.size() <= 64
+        && isValidId(d.accountId) && d.accountId.size() <= 64
+        && (!('shiftDate' in d) || str(d.shiftDate, 20))
+        && (!('shiftMonth' in d) || str(d.shiftMonth, 20))
+        && isValidId(d.openedByUid)
+        && nonEmptyStr(d.openedByName, 120)
+        && (!('closedByUid' in d) || str(d.closedByUid, 128))
+        && (!('closedByName' in d) || str(d.closedByName, 120))
+        && nonNeg(d.openingFloat)
+        && (!('cashIn' in d) || nonNeg(d.cashIn))
+        && (!('cashOut' in d) || nonNeg(d.cashOut))
+        && num(d.expectedCash)
+        && (!('countedCash' in d) || nonNeg(d.countedCash))
+        && (!('variance' in d) || num(d.variance))
+        && (!('note' in d) || str(d.note, 240))
+        && d.status in ['open', 'closed']
+        && d.openedAt is timestamp
+        && (!('closedAt' in d) || d.closedAt is timestamp)
+        && d.updatedAt is timestamp;
+    }
+
+    function isValidExpense(d) {
+      return d.keys().hasAll(['branchId', 'category', 'description', 'amount', 'currency', 'baseAmount', 'accountId', 'createdByUid', 'createdAt'])
+        && d.keys().hasOnly(['branchId', 'category', 'description', 'amount', 'currency', 'baseAmount', 'accountId', 'expenseMonth', 'paidDate', 'referenceId', 'createdByUid', 'createdAt'])
+        && isValidId(d.branchId) && d.branchId.size() <= 64
+        && d.category in ['ingredients', 'payroll', 'rent', 'electricity', 'water', 'internet', 'repair', 'marketing', 'other']
+        && nonEmptyStr(d.description, 240)
+        && nonNeg(d.amount) && d.amount > 0
+        && d.currency in ['LAK', 'THB', 'USD']
+        && nonNeg(d.baseAmount) && d.baseAmount > 0
+        && isValidId(d.accountId) && d.accountId.size() <= 64
+        && (!('expenseMonth' in d) || str(d.expenseMonth, 20))
+        && (!('paidDate' in d) || str(d.paidDate, 20))
+        && (!('referenceId' in d) || str(d.referenceId, 64))
+        && isValidId(d.createdByUid)
+        && d.createdAt is timestamp;
+    }
+
+    function isValidEmployee(d) {
+      return d.keys().hasAll(['branchId', 'name', 'position', 'baseSalary', 'advanceBalance', 'isActive', 'createdAt', 'updatedAt'])
+        && d.keys().hasOnly(['branchId', 'name', 'position', 'phone', 'baseSalary', 'advanceBalance', 'isActive', 'createdAt', 'updatedAt'])
+        && isValidId(d.branchId) && d.branchId.size() <= 64
+        && nonEmptyStr(d.name, 120)
+        && nonEmptyStr(d.position, 80)
+        && (!('phone' in d) || str(d.phone, 40))
+        && nonNeg(d.baseSalary)
+        && nonNeg(d.advanceBalance)
+        && d.isActive is bool
+        && d.createdAt is timestamp
+        && d.updatedAt is timestamp;
+    }
+
+    function isValidAttendance(d) {
+      return d.keys().hasAll(['branchId', 'employeeId', 'employeeName', 'date', 'status', 'otHours', 'createdAt', 'updatedAt'])
+        && d.keys().hasOnly(['branchId', 'employeeId', 'employeeName', 'date', 'clockIn', 'clockOut', 'status', 'otHours', 'lateMinutes', 'createdAt', 'updatedAt'])
+        && isValidId(d.branchId) && d.branchId.size() <= 64
+        && isValidId(d.employeeId) && d.employeeId.size() <= 64
+        && nonEmptyStr(d.employeeName, 120)
+        && nonEmptyStr(d.date, 20)
+        && (!('clockIn' in d) || str(d.clockIn, 20))
+        && (!('clockOut' in d) || str(d.clockOut, 20))
+        && d.status in ['present', 'late', 'absent', 'leave']
+        && nonNeg(d.otHours)
+        && (!('lateMinutes' in d) || nonNeg(d.lateMinutes))
+        && d.createdAt is timestamp
+        && d.updatedAt is timestamp;
+    }
+
+    function isValidPayroll(d) {
+      return d.keys().hasAll(['branchId', 'employeeId', 'employeeName', 'period', 'baseSalary', 'otPay', 'bonus', 'advanceDeducted', 'otherDeductions', 'netPay', 'status', 'createdByUid', 'createdAt', 'updatedAt'])
+        && d.keys().hasOnly(['branchId', 'employeeId', 'employeeName', 'period', 'paidDate', 'baseSalary', 'otHours', 'otPay', 'bonus', 'advanceDeducted', 'otherDeductions', 'netPay', 'status', 'paidAccountId', 'createdByUid', 'createdAt', 'updatedAt'])
+        && isValidId(d.branchId) && d.branchId.size() <= 64
+        && isValidId(d.employeeId) && d.employeeId.size() <= 64
+        && nonEmptyStr(d.employeeName, 120)
+        && nonEmptyStr(d.period, 20)
+        && (!('paidDate' in d) || str(d.paidDate, 20))
+        && nonNeg(d.baseSalary)
+        && (!('otHours' in d) || nonNeg(d.otHours))
+        && nonNeg(d.otPay)
+        && nonNeg(d.bonus)
+        && nonNeg(d.advanceDeducted)
+        && nonNeg(d.otherDeductions)
+        && nonNeg(d.netPay)
+        && d.status in ['draft', 'paid']
+        && (!('paidAccountId' in d) || str(d.paidAccountId, 64))
+        && isValidId(d.createdByUid)
+        && d.createdAt is timestamp
+        && d.updatedAt is timestamp;
+    }
+
+    function isValidCustomer(d) {
+      return d.keys().hasAll(['branchId', 'name', 'phone', 'points', 'totalSpent', 'createdAt', 'updatedAt'])
+        && d.keys().hasOnly(['branchId', 'name', 'phone', 'points', 'totalSpent', 'createdAt', 'updatedAt'])
+        && isValidId(d.branchId) && d.branchId.size() <= 64
+        && nonEmptyStr(d.name, 120)
+        && nonEmptyStr(d.phone, 40)
+        && nonNeg(d.points)
+        && nonNeg(d.totalSpent)
+        && d.createdAt is timestamp
+        && d.updatedAt is timestamp;
+    }
+
+    function isValidAuditLog(d) {
+      return d.keys().hasAll(['branchId', 'actorUid', 'actorEmail', 'action', 'entityType', 'entityId', 'details', 'createdAt'])
+        && d.keys().hasOnly(['branchId', 'actorUid', 'actorEmail', 'action', 'entityType', 'entityId', 'details', 'createdAt'])
+        && isValidId(d.branchId) && d.branchId.size() <= 64
+        && isValidId(d.actorUid)
+        && nonEmptyStr(d.actorEmail, 160)
+        && nonEmptyStr(d.action, 80)
+        && nonEmptyStr(d.entityType, 60)
+        && nonEmptyStr(d.entityId, 80)
+        && nonEmptyStr(d.details, 500)
+        && d.createdAt is timestamp;
+    }
+
+    function isValidUatChecklist(d) {
+      return d.keys().hasAll(['checkedIds', 'updatedByUid', 'updatedAt'])
+        && d.keys().hasOnly(['checkedIds', 'updatedByUid', 'updatedAt'])
+        && boundedList(d.checkedIds, 40)
+        && (d.checkedIds.size() == 0 || str(d.checkedIds[0], 32))
+        && isValidId(d.updatedByUid)
+        && d.updatedAt is timestamp;
+    }
+
+    // ---------------------------------------------------------
+    // Collection Match Blocks
+    // ---------------------------------------------------------
+    match /test/{docId} {
+      allow get: if docId == 'connection';
+    }
+
+    // Non-PII public storefront settings, branches, categories, modifiers, products
+    match /businessSettings/{settingId} {
+      allow get: if isValidId(settingId);
+      allow list: if true;
+      allow create: if isValidId(settingId) && isOwner() && isValidBusinessSettings(incoming())
+        && incoming().updatedByUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(settingId) && hasPerm('settings', 'edit') && isValidBusinessSettings(incoming())
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedByUid == request.auth.uid
+        && incoming().updatedAt == request.time;
+      allow delete: if isValidId(settingId) && isOwner();
+    }
+
+    match /branches/{branchId} {
+      allow get: if isValidId(branchId);
+      allow list: if true;
+      allow create: if isValidId(branchId) && isOwner() && isValidBranch(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(branchId) && hasPerm('settings', 'edit') && isValidBranch(incoming())
+        && (
+          ('createdAt' in existing() && incoming().createdAt == existing().createdAt) ||
+          (!('createdAt' in existing()) && incoming().createdAt == request.time)
+        )
+        && incoming().updatedAt == request.time
+        && (isOwner() || incoming().diff(existing()).affectedKeys().hasOnly(['name', 'nameLo', 'address', 'phone', 'openHours', 'updatedAt']));
+      allow delete: if isValidId(branchId) && isOwner();
+    }
+
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isVerified() && (request.auth.uid == userId || isOwner() || hasPerm('settings', 'view'));
+      allow list: if isOwner() || hasPerm('settings', 'view');
+      allow create: if isValidId(userId) && isVerified() && isValidUser(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          isOwner() ||
+          (
+            request.auth.uid == userId &&
+            incoming().uid == request.auth.uid &&
+            incoming().email.lower() == request.auth.token.email.lower() &&
+            exists(/databases/$(database)/documents/staffInvites/$(emailKey(request.auth.token.email))) &&
+            get(/databases/$(database)/documents/staffInvites/$(emailKey(request.auth.token.email))).data.isActive == true &&
+            incoming().role == get(/databases/$(database)/documents/staffInvites/$(emailKey(request.auth.token.email))).data.role &&
+            incoming().branchId == get(/databases/$(database)/documents/staffInvites/$(emailKey(request.auth.token.email))).data.branchId &&
+            incoming().isActive == get(/databases/$(database)/documents/staffInvites/$(emailKey(request.auth.token.email))).data.isActive &&
+            incoming().permissions == get(/databases/$(database)/documents/staffInvites/$(emailKey(request.auth.token.email))).data.permissions
+          )
+        );
+      allow update: if isValidId(userId) && isVerified() && isValidUser(incoming())
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isOwner() ||
+          (
+            request.auth.uid == userId &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'updatedAt'])
+          )
+        );
+      allow delete: if isValidId(userId) && isOwner() && userId != request.auth.uid;
+    }
+
+    match /staffInvites/{inviteId} {
+      allow get: if isValidId(inviteId) && isVerified() && (isOwner() || hasPerm('settings', 'view') || ('email' in request.auth.token && request.auth.token.email is string && inviteId == emailKey(request.auth.token.email)));
+      allow list: if isOwner() || hasPerm('settings', 'view');
+      allow create: if isValidId(inviteId) && (isOwner() || hasPerm('settings', 'edit')) && isValidStaffInvite(incoming())
+        && inviteId == emailKey(incoming().email)
+        && (isOwner() || incoming().role != 'owner')
+        && incoming().createdByUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(inviteId) && (isOwner() || hasPerm('settings', 'edit')) && isValidStaffInvite(incoming())
+        && (isOwner() || incoming().role != 'owner')
+        && incoming().email == existing().email
+        && incoming().createdByUid == existing().createdByUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+      allow delete: if isValidId(inviteId) && isOwner();
+    }
+
+    match /categories/{categoryId} {
+      allow get: if isValidId(categoryId);
+      allow list: if true;
+      allow create: if isValidId(categoryId) && hasPerm('menu', 'edit') && isValidCategory(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(categoryId) && hasPerm('menu', 'edit') && isValidCategory(incoming())
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (isOwner() || incoming().diff(existing()).affectedKeys().hasOnly(['name', 'nameLo', 'sortOrder', 'isActive', 'updatedAt']));
+      allow delete: if isValidId(categoryId) && isOwner();
+    }
+
+    match /modifierGroups/{groupId} {
+      allow get: if isValidId(groupId);
+      allow list: if true;
+      allow create: if isValidId(groupId) && hasPerm('menu', 'edit') && isValidModifierGroup(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(groupId) && hasPerm('menu', 'edit') && isValidModifierGroup(incoming())
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (isOwner() || incoming().diff(existing()).affectedKeys().hasOnly(['name', 'nameLo', 'required', 'multiSelect', 'options', 'updatedAt']));
+      allow delete: if isValidId(groupId) && (isOwner() || hasPerm('menu', 'delete'));
+    }
+
+    match /products/{productId} {
+      allow get: if isValidId(productId);
+      allow list: if true;
+      allow create: if isValidId(productId) && hasPerm('menu', 'edit') && isValidProduct(incoming())
+        && exists(/databases/$(database)/documents/categories/$(incoming().categoryId))
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(productId) && (hasPerm('menu', 'edit') || hasPerm('recipes', 'edit')) && isValidProduct(incoming())
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isOwner() ||
+          (hasPerm('menu', 'edit') && incoming().diff(existing()).affectedKeys().hasOnly(['sku', 'name', 'nameLo', 'description', 'categoryId', 'station', 'price', 'cost', 'imageUrl', 'modifierGroupIds', 'branchOverrides', 'showOnline', 'isActive', 'updatedAt'])) ||
+          (hasPerm('recipes', 'edit') && incoming().diff(existing()).affectedKeys().hasOnly(['cost', 'updatedAt']))
+        );
+      allow delete: if isValidId(productId) && isOwner();
+    }
+
+    match /recipes/{recipeId} {
+      allow get: if isValidId(recipeId) && (hasPerm('recipes', 'view') || hasPerm('pos', 'create') || hasPerm('online_orders', 'edit'));
+      allow list: if hasPerm('recipes', 'view') || hasPerm('pos', 'create') || hasPerm('online_orders', 'edit');
+      allow create: if isValidId(recipeId) && hasPerm('recipes', 'edit') && isValidRecipe(incoming())
+        && exists(/databases/$(database)/documents/products/$(incoming().productId))
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(recipeId) && hasPerm('recipes', 'edit') && isValidRecipe(incoming())
+        && incoming().productId == existing().productId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (isOwner() || incoming().diff(existing()).affectedKeys().hasOnly(['items', 'totalCost', 'note', 'updatedAt']));
+      allow delete: if isValidId(recipeId) && isOwner();
+    }
+
+    match /ingredients/{ingredientId} {
+      allow get: if isValidId(ingredientId) && (hasPerm('inventory', 'view') || hasPerm('recipes', 'view') || hasPerm('pos', 'create') || hasPerm('purchasing', 'view') || hasPerm('kds', 'view') || hasPerm('finance', 'view'));
+      allow list: if hasPerm('inventory', 'view') || hasPerm('recipes', 'view') || hasPerm('pos', 'create') || hasPerm('purchasing', 'view') || hasPerm('kds', 'view') || hasPerm('finance', 'view');
+      allow create: if isValidId(ingredientId) && hasPerm('inventory', 'edit') && isValidIngredient(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(ingredientId) && (hasPerm('inventory', 'edit') || hasPerm('purchasing', 'edit') || hasPerm('pos', 'create') || hasPerm('kds', 'edit') || hasPerm('finance', 'edit')) && isValidIngredient(incoming())
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isOwner() ||
+          ((hasPerm('inventory', 'edit') || hasPerm('purchasing', 'edit')) && incoming().diff(existing()).affectedKeys().hasOnly(['sku', 'name', 'nameLo', 'category', 'baseUnit', 'purchaseUnit', 'conversionFactor', 'minStock', 'wacCostPerBaseUnit', 'branchStocks', 'batches', 'kitchenStatus', 'updatedAt'])) ||
+          (hasPerm('pos', 'create') && incoming().diff(existing()).affectedKeys().hasOnly(['branchStocks', 'batches', 'kitchenStatus', 'updatedAt'])) ||
+          ((hasPerm('kds', 'edit') || hasPerm('finance', 'edit')) && incoming().diff(existing()).affectedKeys().hasOnly(['kitchenStatus', 'updatedAt']))
+        );
+      allow delete: if isValidId(ingredientId) && isOwner();
+    }
+
+    match /stockMovements/{movementId} {
+      allow get: if isValidId(movementId) && hasPerm('inventory', 'view') && canAccessBranch(existing().branchId);
+      allow list: if hasPerm('inventory', 'view') && canAccessBranch(existing().branchId);
+      allow create: if isValidId(movementId)
+        && (hasPerm('inventory', 'edit') || hasPerm('purchasing', 'edit') || hasPerm('pos', 'create'))
+        && canAccessBranch(incoming().branchId)
+        && isValidStockMovement(incoming())
+        && exists(/databases/$(database)/documents/branches/$(incoming().branchId))
+        && exists(/databases/$(database)/documents/ingredients/$(incoming().ingredientId))
+        && incoming().createdByUid == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if false;
+    }
+
+    match /suppliers/{supplierId} {
+      allow get: if isValidId(supplierId) && hasPerm('purchasing', 'view');
+      allow list: if hasPerm('purchasing', 'view');
+      allow create: if isValidId(supplierId) && hasPerm('purchasing', 'edit') && isValidSupplier(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(supplierId) && (hasPerm('purchasing', 'edit') || hasPerm('finance', 'edit')) && isValidSupplier(incoming())
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isOwner() ||
+          (hasPerm('purchasing', 'edit') && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'phone', 'email', 'address', 'balanceDue', 'isActive', 'updatedAt'])) ||
+          (hasPerm('finance', 'edit') && incoming().diff(existing()).affectedKeys().hasOnly(['balanceDue', 'updatedAt']))
+        );
+      allow delete: if isValidId(supplierId) && isOwner();
+    }
+
+    match /purchaseOrders/{poId} {
+      allow get: if isValidId(poId) && hasPerm('purchasing', 'view') && canAccessBranch(existing().branchId);
+      allow list: if hasPerm('purchasing', 'view') && canAccessBranch(existing().branchId);
+      allow create: if isValidId(poId) && hasPerm('purchasing', 'edit') && canAccessBranch(incoming().branchId)
+        && isValidPurchaseOrder(incoming())
+        && exists(/databases/$(database)/documents/branches/$(incoming().branchId))
+        && exists(/databases/$(database)/documents/suppliers/$(incoming().supplierId))
+        && incoming().createdByUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(poId) && (hasPerm('purchasing', 'edit') || hasPerm('finance', 'edit'))
+        && canAccessBranch(existing().branchId)
+        && isValidPurchaseOrder(incoming())
+        && incoming().branchId == existing().branchId
+        && incoming().supplierId == existing().supplierId
+        && incoming().createdByUid == existing().createdByUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isOwner() ||
+          (hasPerm('purchasing', 'edit') && incoming().diff(existing()).affectedKeys().hasOnly(['items', 'totalAmount', 'receivedAmount', 'paidAmount', 'status', 'note', 'updatedAt'])) ||
+          (hasPerm('finance', 'edit') && incoming().diff(existing()).affectedKeys().hasOnly(['paidAmount', 'updatedAt']))
+        );
+      allow delete: if isValidId(poId) && isOwner();
+    }
+
+    match /goodsReceipts/{grId} {
+      allow get: if isValidId(grId) && hasPerm('purchasing', 'view') && canAccessBranch(existing().branchId);
+      allow list: if hasPerm('purchasing', 'view') && canAccessBranch(existing().branchId);
+      allow create: if isValidId(grId) && hasPerm('purchasing', 'edit') && canAccessBranch(incoming().branchId)
+        && isValidGoodsReceipt(incoming())
+        && exists(/databases/$(database)/documents/purchaseOrders/$(incoming().poId))
+        && incoming().receivedByUid == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if false;
+    }
+
+    match /tables/{tableId} {
+      allow get: if isValidId(tableId) && (hasPerm('tables', 'view') || hasPerm('pos', 'view') || hasPerm('online_orders', 'view')) && canAccessBranch(existing().branchId);
+      allow list: if (hasPerm('tables', 'view') || hasPerm('pos', 'view') || hasPerm('online_orders', 'view')) && canAccessBranch(existing().branchId);
+      allow create: if isValidId(tableId) && hasPerm('tables', 'edit') && canAccessBranch(incoming().branchId)
+        && isValidDiningTable(incoming())
+        && exists(/databases/$(database)/documents/branches/$(incoming().branchId))
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(tableId) && (hasPerm('tables', 'edit') || hasPerm('pos', 'create'))
+        && canAccessBranch(existing().branchId)
+        && isValidDiningTable(incoming())
+        && incoming().branchId == existing().branchId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isOwner() ||
+          (hasPerm('tables', 'edit') && incoming().diff(existing()).affectedKeys().hasOnly(['code', 'name', 'zone', 'seats', 'actualGuests', 'occupiedAtMs', 'status', 'posX', 'posY', 'currentOrderId', 'reservation', 'updatedAt'])) ||
+          (hasPerm('pos', 'create') && incoming().diff(existing()).affectedKeys().hasOnly(['actualGuests', 'occupiedAtMs', 'status', 'currentOrderId', 'reservation', 'updatedAt']))
+        );
+      allow delete: if isValidId(tableId) && isOwner();
+    }
+
+    // Non-PII public table availability mirror (zero guestName / guestPhone / currentOrderId)
+    match /publicTables/{tableId} {
+      allow get: if isValidId(tableId);
+      allow list: if true;
+      allow create: if isValidId(tableId) && (hasPerm('tables', 'edit') || hasPerm('pos', 'create'))
+        && canAccessBranch(incoming().branchId)
+        && isValidPublicTable(incoming())
+        && exists(/databases/$(database)/documents/branches/$(incoming().branchId))
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(tableId) && (hasPerm('tables', 'edit') || hasPerm('pos', 'create'))
+        && canAccessBranch(existing().branchId)
+        && isValidPublicTable(incoming())
+        && incoming().branchId == existing().branchId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isOwner() ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['code', 'name', 'zone', 'seats', 'status', 'reservedDate', 'reservedTime', 'reservedGuests', 'updatedAt'])
+        );
+      allow delete: if isValidId(tableId) && isOwner();
+    }
+
+    // Customer Advance Table Reservations: public can create 'pending' (paired atomically with zero-PII publicTableSlots) and get exact ID; list is staff-only (including KDS for pre-order visibility)
+    match /tableReservations/{reservationId} {
+      allow get: if isValidId(reservationId);
+      allow list: if (hasPerm('tables', 'view') || hasPerm('pos', 'view') || hasPerm('kds', 'view') || hasPerm('online_orders', 'view')) && canAccessBranch(existing().branchId);
+      allow create: if isValidId(reservationId)
+        && isValidTableReservation(incoming())
+        && exists(/databases/$(database)/documents/branches/$(incoming().branchId))
+        && exists(/databases/$(database)/documents/publicTables/$(incoming().tableId))
+        && existsAfter(/databases/$(database)/documents/publicTableSlots/$(reservationId))
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          (incoming().status == 'pending' && (!('linkedOrderId' in incoming()) || incoming().linkedOrderId == '')) ||
+          ((hasPerm('tables', 'edit') || hasPerm('pos', 'create')) && canAccessBranch(incoming().branchId) && incoming().status in ['pending', 'confirmed'])
+        );
+      allow update: if isValidId(reservationId) && (hasPerm('tables', 'edit') || hasPerm('pos', 'edit') || hasPerm('pos', 'create') || hasPerm('online_orders', 'edit'))
+        && canAccessBranch(existing().branchId)
+        && isValidTableReservation(incoming())
+        && incoming().branchId == existing().branchId
+        && incoming().tableId == existing().tableId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isOwner() ||
+          ((hasPerm('tables', 'edit') || hasPerm('pos', 'edit')) && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'note', 'date', 'time', 'guests', 'preOrderItems', 'preOrderTotal', 'preOrderCurrency', 'linkedOrderId', 'alertMinutesBefore', 'updatedAt'])) ||
+          (hasPerm('online_orders', 'edit') && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'linkedOrderId', 'updatedAt'])) ||
+          (hasPerm('pos', 'create') && incoming().diff(existing()).affectedKeys().hasOnly(['linkedOrderId', 'updatedAt']))
+        );
+      allow delete: if isValidId(reservationId) && isOwner();
+    }
+
+    // Zero-PII public advance reservation time slots (mirrors tableReservations without guestName/guestPhone)
+    match /publicTableSlots/{slotId} {
+      allow get: if isValidId(slotId);
+      allow list: if true;
+      allow create: if isValidId(slotId)
+        && isValidPublicTableSlot(incoming())
+        && exists(/databases/$(database)/documents/branches/$(incoming().branchId))
+        && exists(/databases/$(database)/documents/publicTables/$(incoming().tableId))
+        && existsAfter(/databases/$(database)/documents/tableReservations/$(slotId))
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          incoming().status == 'pending' ||
+          ((hasPerm('tables', 'edit') || hasPerm('pos', 'create')) && canAccessBranch(incoming().branchId) && incoming().status in ['pending', 'confirmed'])
+        );
+      allow update: if isValidId(slotId) && (hasPerm('tables', 'edit') || hasPerm('pos', 'edit') || hasPerm('online_orders', 'edit'))
+        && canAccessBranch(existing().branchId)
+        && isValidPublicTableSlot(incoming())
+        && incoming().branchId == existing().branchId
+        && incoming().tableId == existing().tableId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isOwner() ||
+          ((hasPerm('tables', 'edit') || hasPerm('pos', 'edit')) && incoming().diff(existing()).affectedKeys().hasOnly(['date', 'time', 'guests', 'hasPreOrder', 'status', 'updatedAt'])) ||
+          (hasPerm('online_orders', 'edit') && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']))
+        );
+      allow delete: if isValidId(slotId) && isOwner();
+    }
+
+    match /orders/{orderId} {
+      allow get: if isValidId(orderId) && (hasPerm('pos', 'view') || hasPerm('finance', 'view') || hasPerm('reports', 'view') || hasPerm('tables', 'edit')) && canAccessBranch(existing().branchId);
+      allow list: if (hasPerm('pos', 'view') || hasPerm('finance', 'view') || hasPerm('reports', 'view')) && canAccessBranch(existing().branchId);
+      allow create: if isValidId(orderId) && (hasPerm('pos', 'create') || hasPerm('online_orders', 'edit') || hasPerm('tables', 'edit'))
+        && canAccessBranch(incoming().branchId)
+        && isValidOrder(incoming())
+        && exists(/databases/$(database)/documents/branches/$(incoming().branchId))
+        && incoming().createdByUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(orderId) && (hasPerm('pos', 'edit') || hasPerm('pos', 'create') || hasPerm('finance', 'edit') || hasPerm('tables', 'edit'))
+        && canAccessBranch(existing().branchId)
+        && isValidOrder(incoming())
+        && incoming().branchId == existing().branchId
+        && incoming().createdByUid == existing().createdByUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isOwner() ||
+          (
+            (existing().status == 'completed' || existing().status == 'cancelled') &&
+            hasPerm('pos', 'edit') &&
+            incoming().status in ['open', 'sent'] &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'tableId', 'tableName', 'voidReason', 'updatedAt'])
+          ) ||
+          (
+            existing().status != 'cancelled' &&
+            (existing().status != 'completed' || existing().paymentStatus != 'paid') &&
+            (
+              (hasPerm('pos', 'create') && incoming().diff(existing()).affectedKeys().hasOnly(['tableId', 'tableName', 'guestCount', 'customerId', 'customerName', 'customerPhone', 'deliveryAddress', 'items', 'currency', 'exchangeRatesSnapshot', 'subtotal', 'discountAmount', 'serviceChargeAmount', 'taxAmount', 'netTotal', 'paidAmount', 'dueAmount', 'cogsCost', 'status', 'paymentStatus', 'paidByOrderId', 'paidByTableId', 'paidByTableName', 'sponsoredNote', 'voidReason', 'clientRequestId', 'scheduledForMs', 'reservationId', 'reservationDate', 'reservationTime', 'alertMinutesBefore', 'updatedAt'])) ||
+              (hasPerm('pos', 'edit') && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'voidReason', 'updatedAt'])) ||
+              (hasPerm('tables', 'edit') && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'voidReason', 'updatedAt'])) ||
+              (hasPerm('finance', 'edit') && incoming().diff(existing()).affectedKeys().hasOnly(['paidAmount', 'dueAmount', 'paymentStatus', 'updatedAt']))
+            )
+          )
+        );
+      allow delete: if isValidId(orderId) && isOwner();
+    }
+
+    // Customer Online Orders: public can create with initial state and get exact tracking orderId; list is staff-only
+    match /onlineOrders/{orderId} {
+      allow get: if isValidId(orderId);
+      allow list: if (hasPerm('online_orders', 'view') || hasPerm('pos', 'view')) && canAccessBranch(existing().branchId);
+      allow create: if isValidId(orderId)
+        && isValidOnlineOrder(incoming())
+        && exists(/databases/$(database)/documents/branches/$(incoming().branchId))
+        && incoming().status == 'received'
+        && incoming().paymentStatus in ['unpaid', 'pending_verification']
+        && (!('linkedOrderId' in incoming()) || incoming().linkedOrderId == '')
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(orderId) && (hasPerm('online_orders', 'edit') || hasPerm('pos', 'edit') || hasPerm('pos', 'create') || hasPerm('finance', 'edit'))
+        && canAccessBranch(existing().branchId)
+        && isValidOnlineOrder(incoming())
+        && incoming().branchId == existing().branchId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (incoming().status != 'completed' || incoming().paymentStatus == 'verified')
+        && (
+          isOwner() ||
+          (existing().status != 'completed' && existing().status != 'cancelled' && (
+            ((hasPerm('online_orders', 'edit') || hasPerm('pos', 'edit')) && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'paymentStatus', 'linkedOrderId', 'updatedAt'])) ||
+            ((hasPerm('pos', 'create') || hasPerm('finance', 'edit')) && incoming().paymentStatus == 'verified' && incoming().diff(existing()).affectedKeys().hasOnly(['paymentStatus', 'updatedAt']))
+          ))
+        );
+      allow delete: if isValidId(orderId) && isOwner();
+    }
+
+    match /kitchenTickets/{ticketId} {
+      allow get: if isValidId(ticketId) && (hasPerm('kds', 'view') || hasPerm('pos', 'view')) && canAccessBranch(existing().branchId);
+      allow list: if (hasPerm('kds', 'view') || hasPerm('pos', 'view')) && canAccessBranch(existing().branchId);
+      allow create: if isValidId(ticketId) && (hasPerm('pos', 'create') || hasPerm('online_orders', 'edit') || hasPerm('tables', 'edit'))
+        && canAccessBranch(incoming().branchId)
+        && isValidKitchenTicket(incoming())
+        && exists(/databases/$(database)/documents/branches/$(incoming().branchId))
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(ticketId) && (hasPerm('kds', 'edit') || hasPerm('pos', 'edit'))
+        && canAccessBranch(existing().branchId)
+        && isValidKitchenTicket(incoming())
+        && incoming().branchId == existing().branchId
+        && incoming().orderId == existing().orderId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isOwner() ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'printed', 'updatedAt'])
+        );
+      allow delete: if isValidId(ticketId) && isOwner();
+    }
+
+    match /payments/{paymentId} {
+      allow get: if isValidId(paymentId) && (hasPerm('pos', 'view') || hasPerm('finance', 'view')) && canAccessBranch(existing().branchId);
+      allow list: if (hasPerm('pos', 'view') || hasPerm('finance', 'view')) && canAccessBranch(existing().branchId);
+      allow create: if isValidId(paymentId) && (hasPerm('pos', 'create') || hasPerm('finance', 'edit'))
+        && canAccessBranch(incoming().branchId)
+        && isValidPayment(incoming())
+        && exists(/databases/$(database)/documents/orders/$(incoming().orderId))
+        && incoming().createdByUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(paymentId) && (hasPerm('pos', 'edit') || hasPerm('finance', 'edit'))
+        && canAccessBranch(existing().branchId)
+        && isValidPayment(incoming())
+        && incoming().branchId == existing().branchId
+        && incoming().orderId == existing().orderId
+        && incoming().createdByUid == existing().createdByUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isOwner() ||
+          (hasPerm('finance', 'edit') && incoming().diff(existing()).affectedKeys().hasOnly(['accountId', 'method', 'currency', 'amount', 'exchangeRate', 'baseAmount', 'reference', 'status', 'verifiedByUid', 'updatedAt'])) ||
+          (existing().status != 'refunded' && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'verifiedByUid', 'updatedAt']))
+        );
+      allow delete: if isValidId(paymentId) && (isOwner() || ((hasPerm('finance', 'delete') || hasPerm('finance', 'edit')) && canAccessBranch(existing().branchId)));
+    }
+
+    match /accounts/{accountId} {
+      allow get: if isValidId(accountId) && (hasPerm('finance', 'view') || hasPerm('pos', 'view') || hasPerm('purchasing', 'view')) && canAccessBranch(existing().branchId);
+      allow list: if (hasPerm('finance', 'view') || hasPerm('pos', 'view') || hasPerm('purchasing', 'view')) && canAccessBranch(existing().branchId);
+      allow create: if isValidId(accountId) && (hasPerm('finance', 'edit') || isOwner())
+        && canAccessBranch(incoming().branchId)
+        && isValidAccount(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(accountId) && (hasPerm('finance', 'edit') || hasPerm('pos', 'create') || hasPerm('purchasing', 'edit') || hasPerm('employees', 'edit'))
+        && canAccessBranch(existing().branchId)
+        && isValidAccount(incoming())
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isOwner() ||
+          (hasPerm('finance', 'edit') && canAccessBranch(incoming().branchId) && incoming().diff(existing()).affectedKeys().hasOnly(['branchId', 'name', 'nameLo', 'type', 'currency', 'initialBalance', 'balance', 'updatedAt'])) ||
+          (incoming().branchId == existing().branchId && incoming().diff(existing()).affectedKeys().hasOnly(['balance', 'updatedAt']))
+        );
+      allow delete: if isValidId(accountId) && (isOwner() || ((hasPerm('finance', 'delete') || hasPerm('finance', 'edit')) && canAccessBranch(existing().branchId)));
+    }
+
+    match /cashShifts/{shiftId} {
+      allow get: if isValidId(shiftId) && (hasPerm('finance', 'view') || hasPerm('pos', 'view')) && canAccessBranch(existing().branchId);
+      allow list: if (hasPerm('finance', 'view') || hasPerm('pos', 'view')) && canAccessBranch(existing().branchId);
+      allow create: if isValidId(shiftId) && (hasPerm('pos', 'create') || hasPerm('finance', 'edit'))
+        && canAccessBranch(incoming().branchId)
+        && isValidCashShift(incoming())
+        && incoming().openedByUid == request.auth.uid
+        && incoming().status == 'open'
+        && incoming().openedAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(shiftId) && (hasPerm('pos', 'create') || hasPerm('finance', 'edit'))
+        && canAccessBranch(existing().branchId)
+        && isValidCashShift(incoming())
+        && incoming().openedByUid == existing().openedByUid
+        && incoming().openedAt == existing().openedAt
+        && incoming().updatedAt == request.time
+        && (
+          isOwner() ||
+          (hasPerm('finance', 'edit') && canAccessBranch(incoming().branchId) && incoming().diff(existing()).affectedKeys().hasOnly(['branchId', 'accountId', 'shiftDate', 'shiftMonth', 'openingFloat', 'cashIn', 'cashOut', 'expectedCash', 'countedCash', 'variance', 'closedByUid', 'closedByName', 'closedAt', 'note', 'status', 'updatedAt'])) ||
+          (incoming().branchId == existing().branchId && existing().status == 'open' && incoming().diff(existing()).affectedKeys().hasOnly(['cashIn', 'cashOut', 'expectedCash', 'countedCash', 'variance', 'closedByUid', 'closedByName', 'closedAt', 'note', 'status', 'updatedAt']))
+        );
+      allow delete: if isValidId(shiftId) && (isOwner() || ((hasPerm('finance', 'delete') || hasPerm('finance', 'edit')) && canAccessBranch(existing().branchId)));
+    }
+
+    match /expenses/{expenseId} {
+      allow get: if isValidId(expenseId) && hasPerm('finance', 'view') && canAccessBranch(existing().branchId);
+      allow list: if hasPerm('finance', 'view') && canAccessBranch(existing().branchId);
+      allow create: if isValidId(expenseId) && (hasPerm('finance', 'edit') || hasPerm('purchasing', 'edit') || hasPerm('employees', 'edit'))
+        && canAccessBranch(incoming().branchId)
+        && isValidExpense(incoming())
+        && incoming().createdByUid == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update: if isValidId(expenseId)
+        && (
+          isOwner() ||
+          (hasPerm('finance', 'edit') && canAccessBranch(existing().branchId) && canAccessBranch(incoming().branchId)) ||
+          (hasPerm('employees', 'edit') && canAccessBranch(existing().branchId) && incoming().branchId == existing().branchId && existing().category == 'payroll' && incoming().category == 'payroll')
+        )
+        && isValidExpense(incoming())
+        && incoming().createdByUid == existing().createdByUid
+        && incoming().createdAt == existing().createdAt;
+      allow delete: if isValidId(expenseId) && (isOwner() || ((hasPerm('finance', 'delete') || hasPerm('finance', 'edit')) && canAccessBranch(existing().branchId)));
+    }
+
+    match /employees/{employeeId} {
+      allow get: if isValidId(employeeId) && hasPerm('employees', 'view') && canAccessBranch(existing().branchId);
+      allow list: if hasPerm('employees', 'view') && canAccessBranch(existing().branchId);
+      allow create: if isValidId(employeeId) && hasPerm('employees', 'edit') && canAccessBranch(incoming().branchId)
+        && isValidEmployee(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(employeeId) && hasPerm('employees', 'edit') && canAccessBranch(existing().branchId)
+        && isValidEmployee(incoming())
+        && incoming().branchId == existing().branchId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isOwner() ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['name', 'position', 'phone', 'baseSalary', 'advanceBalance', 'isActive', 'updatedAt'])
+        );
+      allow delete: if isValidId(employeeId) && isOwner();
+    }
+
+    match /attendance/{attendanceId} {
+      allow get: if isValidId(attendanceId) && hasPerm('employees', 'view') && canAccessBranch(existing().branchId);
+      allow list: if hasPerm('employees', 'view') && canAccessBranch(existing().branchId);
+      allow create: if isValidId(attendanceId) && hasPerm('employees', 'edit') && canAccessBranch(incoming().branchId)
+        && isValidAttendance(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(attendanceId) && hasPerm('employees', 'edit') && canAccessBranch(existing().branchId)
+        && isValidAttendance(incoming())
+        && incoming().branchId == existing().branchId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isOwner() ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['employeeId', 'employeeName', 'date', 'clockIn', 'clockOut', 'status', 'otHours', 'lateMinutes', 'updatedAt'])
+        );
+      allow delete: if isValidId(attendanceId) && isOwner();
+    }
+
+    match /payroll/{payrollId} {
+      allow get: if isValidId(payrollId) && (hasPerm('employees', 'view') || hasPerm('finance', 'view')) && canAccessBranch(existing().branchId);
+      allow list: if (hasPerm('employees', 'view') || hasPerm('finance', 'view')) && canAccessBranch(existing().branchId);
+      allow create: if isValidId(payrollId) && hasPerm('employees', 'edit') && canAccessBranch(incoming().branchId)
+        && isValidPayroll(incoming())
+        && incoming().createdByUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(payrollId) && (hasPerm('employees', 'edit') || hasPerm('finance', 'edit'))
+        && canAccessBranch(existing().branchId)
+        && isValidPayroll(incoming())
+        && incoming().branchId == existing().branchId
+        && incoming().createdByUid == existing().createdByUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isOwner() ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['period', 'paidDate', 'baseSalary', 'otHours', 'otPay', 'bonus', 'advanceDeducted', 'otherDeductions', 'netPay', 'status', 'paidAccountId', 'updatedAt'])
+        );
+      allow delete: if isValidId(payrollId) && isOwner();
+    }
+
+    match /customers/{customerId} {
+      allow get: if isValidId(customerId) && (hasPerm('pos', 'view') || hasPerm('online_orders', 'view')) && canAccessBranch(existing().branchId);
+      allow list: if (hasPerm('pos', 'view') || hasPerm('online_orders', 'view')) && canAccessBranch(existing().branchId);
+      allow create: if isValidId(customerId) && (hasPerm('pos', 'create') || hasPerm('online_orders', 'edit'))
+        && canAccessBranch(incoming().branchId)
+        && isValidCustomer(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(customerId) && (hasPerm('pos', 'edit') || hasPerm('online_orders', 'edit'))
+        && canAccessBranch(existing().branchId)
+        && isValidCustomer(incoming())
+        && incoming().branchId == existing().branchId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isOwner() ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['name', 'phone', 'points', 'totalSpent', 'updatedAt'])
+        );
+      allow delete: if isValidId(customerId) && isOwner();
+    }
+
+    match /auditLogs/{logId} {
+      allow get: if isValidId(logId) && (isOwner() || hasPerm('settings', 'view'));
+      allow list: if isOwner() || hasPerm('settings', 'view');
+      allow create: if isValidId(logId) && isActiveStaff()
+        && isValidAuditLog(incoming())
+        && incoming().actorUid == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if false;
+    }
+
+    match /uatChecklist/{docId} {
+      allow get: if isValidId(docId) && (hasPerm('reports', 'view') || isOwner());
+      allow list: if hasPerm('reports', 'view') || isOwner();
+      allow create: if isValidId(docId) && isActiveStaff() && isValidUatChecklist(incoming())
+        && incoming().updatedByUid == request.auth.uid
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(docId) && isActiveStaff() && isValidUatChecklist(incoming())
+        && incoming().updatedByUid == request.auth.uid
+        && incoming().updatedAt == request.time
+        && (isOwner() || incoming().diff(existing()).affectedKeys().hasOnly(['checkedIds', 'updatedByUid', 'updatedAt']));
+      allow delete: if isValidId(docId) && isOwner();
+    }
+  }
+}

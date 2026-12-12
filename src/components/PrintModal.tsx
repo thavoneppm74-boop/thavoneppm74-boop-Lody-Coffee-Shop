@@ -189,12 +189,6 @@ export const PrintModal: React.FC<Props> = ({
                 </span>
               </div>
             )}
-            {order.discountAmount > 0 && (
-              <div className="flex justify-between">
-                <span>{tr(language, 'ສ່ວນຫຼຸດອື່ນ', 'Discount')}</span>
-                <span>-{formatMoney(order.discountAmount, order.currency)}</span>
-              </div>
-            )}
             <div className="flex justify-between">
               <span>
                 {tr(
@@ -215,8 +209,24 @@ export const PrintModal: React.FC<Props> = ({
               </span>
               <span>{formatMoney(order.taxAmount || 0, order.currency)}</span>
             </div>
+            {order.discountAmount > 0 && (
+              <>
+                <div className="flex justify-between font-semibold text-[#1A241E] pt-1 border-t border-dashed border-[#E5DFD3]">
+                  <span>{tr(language, 'ຍອດຕ້ອງຊຳລະ', 'Total Due')}</span>
+                  <span>{formatMoney(order.netTotal + order.discountAmount, order.currency)}</span>
+                </div>
+                <div className="flex justify-between text-[#B45309]">
+                  <span>{tr(language, 'ສ່ວນຫຼຸດເພີ່ມ', 'Extra Discount')}</span>
+                  <span>-{formatMoney(order.discountAmount, order.currency)}</span>
+                </div>
+              </>
+            )}
             <div className="flex justify-between text-sm font-bold text-[#1A241E] pt-1.5 border-t border-[#E5DFD3]">
-              <span>{tr(language, 'ຍອດສຸດທິ', 'Total')}</span>
+              <span>
+                {order.discountAmount > 0
+                  ? tr(language, 'ຍອດຈ່າຍຈິງ', 'Actual Payable')
+                  : tr(language, 'ຍອດສຸດທິ', 'Total')}
+              </span>
               <span>{formatMoney(order.netTotal, order.currency)}</span>
             </div>
             {(isCreditOrder || (order.paidAmount > 0 && order.dueAmount > 0)) && (

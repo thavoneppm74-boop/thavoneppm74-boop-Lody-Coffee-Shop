@@ -339,6 +339,12 @@ export const CustomerDisplayLauncherModal: React.FC<Props> = ({
       en: 'Customer Display',
     },
     {
+      id: 'kds_all',
+      icon: <Tv className="w-3.5 h-3.5 shrink-0" />,
+      lo: 'ຈໍຄົວ ທຸກສະເຕຊັນ',
+      en: 'KDS All Stations',
+    },
+    {
       id: 'kds_kitchen',
       icon: <ChefHat className="w-3.5 h-3.5 shrink-0" />,
       lo: 'ຈໍຄົວອາຫານ',
@@ -355,12 +361,6 @@ export const CustomerDisplayLauncherModal: React.FC<Props> = ({
       icon: <CakeSlice className="w-3.5 h-3.5 shrink-0" />,
       lo: 'ຈໍຂອງຫວານ',
       en: 'KDS Dessert',
-    },
-    {
-      id: 'kds_all',
-      icon: <Tv className="w-3.5 h-3.5 shrink-0" />,
-      lo: 'KDS ທຸກຈຸດ',
-      en: 'KDS All Stations',
     },
     {
       id: 'tables_display',

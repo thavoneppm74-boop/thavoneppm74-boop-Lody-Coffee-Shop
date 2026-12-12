@@ -185,11 +185,14 @@ export const CustomerDisplayView: React.FC<Props> = ({ initialBranchId, onOpenSt
     tr(language, 'ກາເຟສົດ & ອາຫານແຊບທຸກມື້', 'Specialty Coffee & Kitchen');
 
   const clockStr = new Date(nowMs).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-  const totalDiscount = effectiveState
-    ? (effectiveState.manualDiscount || 0) +
-      (effectiveState.memberDiscount || 0) +
+  const preTaxDiscount = effectiveState
+    ? (effectiveState.memberDiscount || 0) +
       (effectiveState.promoDiscount || 0) +
       (effectiveState.pointsDiscount || 0)
+    : 0;
+  const extraDiscountAmt = effectiveState ? Math.max(0, effectiveState.manualDiscount || 0) : 0;
+  const totalBeforeExtraDiscount = effectiveState
+    ? (effectiveState.netTotal || 0) + extraDiscountAmt
     : 0;
 
   const secondaryCurrencies = CURRENCY_LIST.filter((c) => c !== viewCurrency);
@@ -441,7 +444,7 @@ export const CustomerDisplayView: React.FC<Props> = ({ initialBranchId, onOpenSt
                     </span>
                   </div>
 
-                  {totalDiscount > 0 && (
+                  {preTaxDiscount > 0 && (
                     <div className="flex items-center justify-between gap-2 text-emerald-700 font-semibold">
                       <span className="inline-flex items-center gap-1 min-w-0 truncate">
                         <Tag className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
@@ -450,7 +453,7 @@ export const CustomerDisplayView: React.FC<Props> = ({ initialBranchId, onOpenSt
                           {effectiveState.promoName ? ` (${effectiveState.promoName})` : ''}
                         </span>
                       </span>
-                      <span className="font-mono-num shrink-0">-{fmt(totalDiscount)}</span>
+                      <span className="font-mono-num shrink-0">-{fmt(preTaxDiscount)}</span>
                     </div>
                   )}
 
@@ -472,6 +475,24 @@ export const CustomerDisplayView: React.FC<Props> = ({ initialBranchId, onOpenSt
                     </div>
                   )}
 
+                  {extraDiscountAmt > 0 && (
+                    <>
+                      <div className="flex items-center justify-between gap-2 pt-1 border-t border-[#F0EAE0] text-[#1A241E] font-bold">
+                        <span className="truncate">{tr(language, 'ຍອດຕ້ອງຊຳລະ', 'Total Due')}</span>
+                        <span className="font-mono-num shrink-0">
+                          {fmt(totalBeforeExtraDiscount)}
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between gap-2 text-[#B45309] font-semibold">
+                        <span className="inline-flex items-center gap-1 min-w-0 truncate">
+                          <Tag className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
+                          <span className="truncate">{tr(language, 'ສ່ວນຫຼຸດເພີ່ມ', 'Extra Discount')}</span>
+                        </span>
+                        <span className="font-mono-num shrink-0">-{fmt(extraDiscountAmt)}</span>
+                      </div>
+                    </>
+                  )}
+
                   {(effectiveState.extraTablesDueBase || 0) > 0 && (
                     <div className="flex items-center justify-between gap-2 text-[#B45309] font-semibold">
                       <span className="truncate">{tr(language, 'ບວກຍອດໂຕະອື່ນ', 'Combined Tables')}</span>
@@ -485,7 +506,9 @@ export const CustomerDisplayView: React.FC<Props> = ({ initialBranchId, onOpenSt
                 {/* Big Total Box */}
                 <div className="bg-[#14532D] text-white rounded-xl sm:rounded-2xl p-3.5 sm:p-5 space-y-1.5 sm:space-y-2">
                   <div className="text-[11px] sm:text-sm font-semibold text-emerald-100">
-                    {tr(language, 'ຍອດຕ້ອງຊຳລະທັງໝົດ', 'Total Due')}
+                    {extraDiscountAmt > 0
+                      ? tr(language, 'ຍອດຈ່າຍຈິງ', 'Actual Payable')
+                      : tr(language, 'ຍອດຕ້ອງຊຳລະທັງໝົດ', 'Total Due')}
                   </div>
                   <div className="font-mono-num text-2xl sm:text-4xl lg:text-5xl font-extrabold tracking-tight break-words">
                     {fmt(effectiveState.combinedNetDueBase ?? effectiveState.netTotal)}

@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import QRCode from 'qrcode';
 import {
   AlertTriangle,
+  BarChart3,
   Check,
   CheckCircle2,
   Copy,
@@ -12,7 +13,9 @@ import {
   QrCode,
   Save,
   Share2,
+  ShieldCheck,
   ShoppingBag,
+  Store,
   Tv,
   UtensilsCrossed,
   Wifi,
@@ -34,15 +37,25 @@ import {
   useVerifiedPublicOrigin,
 } from '../utils/shareLinks';
 
+export type ShareTab =
+  | 'owner_staff'
+  | 'storefront'
+  | 'customer_display'
+  | 'tables_display'
+  | 'kds';
+type NetworkMode = 'lan' | 'online';
+
 interface Props {
   open: boolean;
   onClose: () => void;
+  initialTab?: ShareTab;
 }
 
-type ShareTab = 'storefront' | 'customer_display' | 'tables_display' | 'kds';
-type NetworkMode = 'lan' | 'online';
-
-export const ShareLinkModal: React.FC<Props> = ({ open, onClose }) => {
+export const ShareLinkModal: React.FC<Props> = ({
+  open,
+  onClose,
+  initialTab = 'owner_staff',
+}) => {
   const {
     language,
     branches,
@@ -52,7 +65,8 @@ export const ShareLinkModal: React.FC<Props> = ({ open, onClose }) => {
     hasPermission,
     saveBusinessSettings,
   } = useCafe();
-  const [tab, setTab] = useState<ShareTab>('storefront');
+  const [tab, setTab] = useState<ShareTab>(initialTab);
+  const [ownerStartView, setOwnerStartView] = useState<'dashboard' | 'pos'>('dashboard');
   const [branchId, setBranchId] = useState(activeBranchId);
   const [kdsStation, setKdsStation] = useState<'all' | 'kitchen' | 'bar' | 'dessert'>('all');
   const [kdsDisplayOnly, setKdsDisplayOnly] = useState(false);
@@ -64,6 +78,9 @@ export const ShareLinkModal: React.FC<Props> = ({ open, onClose }) => {
 
   const currentOrigin =
     typeof window !== 'undefined' ? window.location.origin.replace(/\/+$/, '') : '';
+  const pairedPreOrigin = isDevPreviewOrigin(currentOrigin)
+    ? currentOrigin.replace(/^https:\/\/ais-dev-/i, 'https://ais-pre-')
+    : '';
   const isLoopback =
     typeof window !== 'undefined' ? isLoopbackHostname(window.location.hostname) : false;
 
@@ -82,12 +99,13 @@ export const ShareLinkModal: React.FC<Props> = ({ open, onClose }) => {
 
   useEffect(() => {
     if (!open) return;
+    setTab(initialTab);
     setBranchId(activeBranchId);
     setCopied(false);
     setSavedNotice(false);
-    const initialOnline = verifiedPublicOrigin || savedPublicOrigin || '';
+    const initialOnline = verifiedPublicOrigin || savedPublicOrigin || pairedPreOrigin || '';
     setPublicUrlDraft(initialOnline);
-  }, [open, activeBranchId, verifiedPublicOrigin, savedPublicOrigin]);
+  }, [open, initialTab, activeBranchId, verifiedPublicOrigin, savedPublicOrigin, pairedPreOrigin]);
 
   useEffect(() => {
     if (!open) return;
@@ -95,12 +113,16 @@ export const ShareLinkModal: React.FC<Props> = ({ open, onClose }) => {
       setNetworkMode('online');
       return;
     }
-    if (tab !== 'storefront' && lanUrls.length > 0) {
+    if (tab === 'owner_staff') {
+      setNetworkMode(
+        verifiedPublicOrigin || savedPublicOrigin || !lanUrls.length ? 'online' : 'lan'
+      );
+    } else if (tab !== 'storefront' && lanUrls.length > 0) {
       setNetworkMode('lan');
     } else if (tab === 'storefront' && isLoopback) {
       setNetworkMode(verifiedPublicOrigin ? 'online' : lanUrls.length > 0 ? 'lan' : 'online');
     }
-  }, [open, tab, isLoopback, lanUrls.length, verifiedPublicOrigin]);
+  }, [open, tab, isLoopback, lanUrls.length, verifiedPublicOrigin, savedPublicOrigin]);
 
   useEffect(() => {
     if (lanUrls.length > 0 && (!selectedLanUrl || !lanUrls.includes(selectedLanUrl))) {
@@ -152,6 +174,9 @@ export const ShareLinkModal: React.FC<Props> = ({ open, onClose }) => {
   const targetUrl = useMemo(() => {
     const base = effectiveOrigin.replace(/\/+$/, '');
     const bParam = branchId ? `&branch=${encodeURIComponent(branchId)}` : '';
+    if (tab === 'owner_staff') {
+      return `${base}/?view=${ownerStartView}${bParam}`;
+    }
     if (tab === 'storefront') {
       return `${base}/?order=1${bParam}`;
     }
@@ -162,7 +187,7 @@ export const ShareLinkModal: React.FC<Props> = ({ open, onClose }) => {
       return `${base}/?view=tables_display${bParam}`;
     }
     return `${base}/?view=kds&station=${kdsStation}&kiosk=1${kdsDisplayOnly ? '&displayOnly=1' : ''}${bParam}`;
-  }, [effectiveOrigin, tab, branchId, kdsStation, kdsDisplayOnly]);
+  }, [effectiveOrigin, tab, ownerStartView, branchId, kdsStation, kdsDisplayOnly]);
 
   const isTargetLoopback = useMemo(() => {
     try {
@@ -252,26 +277,32 @@ export const ShareLinkModal: React.FC<Props> = ({ open, onClose }) => {
 
   const tabs: Array<{ id: ShareTab; icon: React.ReactNode; lo: string; en: string }> = [
     {
+      id: 'owner_staff',
+      icon: <ShieldCheck className="w-3.5 h-3.5 shrink-0" />,
+      lo: 'ເຈົ້າຂອງ / ພະນັກງານ',
+      en: 'Owner & Staff',
+    },
+    {
       id: 'storefront',
-      icon: <ShoppingBag className="w-3.5 h-3.5" />,
+      icon: <ShoppingBag className="w-3.5 h-3.5 shrink-0" />,
       lo: 'ສັ່ງອອນລາຍ / ຈອງໂຕະ',
       en: 'Online Menu',
     },
     {
       id: 'customer_display',
-      icon: <Monitor className="w-3.5 h-3.5" />,
-      lo: 'ໜ້າຈໍລູກຄ້າ (Display)',
-      en: 'Customer Display',
+      icon: <Monitor className="w-3.5 h-3.5 shrink-0" />,
+      lo: 'ໜ້າຈໍລູກຄ້າ',
+      en: 'Customer Screen',
     },
     {
       id: 'tables_display',
-      icon: <UtensilsCrossed className="w-3.5 h-3.5" />,
-      lo: 'ກະດານໂຕະວ່າງ Lobby',
+      icon: <UtensilsCrossed className="w-3.5 h-3.5 shrink-0" />,
+      lo: 'ກະດານໂຕະ',
       en: 'Lobby Tables',
     },
     {
       id: 'kds',
-      icon: <Tv className="w-3.5 h-3.5" />,
+      icon: <Tv className="w-3.5 h-3.5 shrink-0" />,
       lo: 'ໜ້າຈໍຄົວ KDS',
       en: 'KDS Kiosk',
     },
@@ -284,14 +315,14 @@ export const ShareLinkModal: React.FC<Props> = ({ open, onClose }) => {
       open={open}
       onClose={onClose}
       storageKey="share_links_modal"
-      maxWidthClass="max-w-lg"
+      maxWidthClass="max-w-xl"
       title={tr(language, 'ແຊລິ້ງ & QR ລະບົບຮ້ານ', 'Share Storefront & Screen Links')}
       subtitle={
         (language === 'lo' ? settings.businessNameLo : settings.businessName) || 'Lody Coffee Shop'
       }
     >
       <div className="space-y-3.5 text-xs">
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+        <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
           {tabs.map((t) => (
             <button
               key={t.id}
@@ -355,6 +386,40 @@ export const ShareLinkModal: React.FC<Props> = ({ open, onClose }) => {
               ))}
             </select>
           </div>
+
+          {tab === 'owner_staff' && (
+            <div>
+              <label className="block font-semibold text-[#1A241E] mb-1">
+                {tr(language, 'ໜ້າຫຼັກເມື່ອເຂົ້າລະບົບ', 'Landing Screen After Sign-In')}
+              </label>
+              <div className="grid grid-cols-2 gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setOwnerStartView('dashboard')}
+                  className={`inline-flex items-center justify-center gap-1 px-2.5 py-2 rounded-xl border font-bold cursor-pointer ${
+                    ownerStartView === 'dashboard'
+                      ? 'bg-[#14532D] text-white border-[#14532D]'
+                      : 'bg-[#FAF7F2] text-[#4B554E] border-[#E5DFD3] hover:bg-white'
+                  }`}
+                >
+                  <BarChart3 className="w-3.5 h-3.5 shrink-0" />
+                  <span className="truncate">{tr(language, 'ຕິດຕາມຮ້ານ', 'Owner Dashboard')}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setOwnerStartView('pos')}
+                  className={`inline-flex items-center justify-center gap-1 px-2.5 py-2 rounded-xl border font-bold cursor-pointer ${
+                    ownerStartView === 'pos'
+                      ? 'bg-[#14532D] text-white border-[#14532D]'
+                      : 'bg-[#FAF7F2] text-[#4B554E] border-[#E5DFD3] hover:bg-white'
+                  }`}
+                >
+                  <Store className="w-3.5 h-3.5 shrink-0" />
+                  <span className="truncate">{tr(language, 'ຂາຍ POS', 'POS Portal')}</span>
+                </button>
+              </div>
+            </div>
+          )}
 
           {tab === 'kds' && (
             <div className="space-y-2">
@@ -503,8 +568,14 @@ export const ShareLinkModal: React.FC<Props> = ({ open, onClose }) => {
               <QrCode className="w-10 h-10" />
             </div>
           )}
-          <p className="mt-2.5 text-[11px] font-semibold text-[#5C665E] text-center">
-            {tab === 'storefront'
+          <p className="mt-2.5 text-[11px] font-semibold text-[#5C665E] text-center max-w-md leading-relaxed">
+            {tab === 'owner_staff'
+              ? tr(
+                  language,
+                  'ສຳລັບເຈົ້າຂອງຮ້ານ ແລະ ພະນັກງານ: ສະແກນ QR ຫຼື ບັນທຶກລິ້ງນີ້ໄວ້ໃນມືຖື (ເພີ່ມໃສ່ໜ້າຈໍຫຼັກ) ເພື່ອລັອກອິນຕິດຕາມຍອດຂາຍ, ກຳໄລ, ສາງ ແລະ ຈັດການຮ້ານໄດ້ທຸກທີ່',
+                  'For Shop Owner & Staff: scan QR or bookmark/Add to Home Screen on your phone to sign in and track live sales, stock & operations anywhere'
+                )
+              : tab === 'storefront'
               ? tr(
                   language,
                   'ໃຫ້ລູກຄ້າສະແກນເພື່ອເບິ່ງເມນູ, ສັ່ງອອນລາຍ ຫຼື ຈອງໂຕະ',

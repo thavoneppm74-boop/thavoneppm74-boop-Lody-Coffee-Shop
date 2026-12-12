@@ -1224,7 +1224,11 @@ export const EmployeesView: React.FC = () => {
         danger
       />
 
-      <ShareLinkModal open={shareOpen} onClose={() => setShareOpen(false)} />
+      <ShareLinkModal
+        open={shareOpen}
+        onClose={() => setShareOpen(false)}
+        initialTab="owner_staff"
+      />
     </div>
   );
 };

@@ -170,6 +170,8 @@ interface PeriodBucket {
   onlineValue: number;
   onlinePending: number;
   memberBills: number;
+  extraDiscount: number;
+  extraDiscountBills: number;
   // Display-currency converted values for charts
   revDisp: number;
   expDisp: number;
@@ -419,6 +421,8 @@ export const DashboardView: React.FC = () => {
     let takeawayBills = 0;
     let deliveryBills = 0;
     let memberBills = 0;
+    let extraDiscount = 0;
+    let extraDiscountBills = 0;
 
     for (const { raw: o, dateKey } of branchOrders) {
       if (!dateKey.startsWith(key)) continue;
@@ -438,6 +442,9 @@ export const DashboardView: React.FC = () => {
         revenue += o.netTotal || 0;
         cogs += o.cogsCost || 0;
         if (o.memberId) memberBills += 1;
+        const disc = Math.max(0, o.discountAmount || 0);
+        extraDiscount += disc;
+        if (disc > 0) extraDiscountBills += 1;
       }
     }
 
@@ -498,6 +505,8 @@ export const DashboardView: React.FC = () => {
       onlineValue,
       onlinePending,
       memberBills,
+      extraDiscount,
+      extraDiscountBills,
       revDisp: toDisp(revenue),
       expDisp: toDisp(expenseSum),
       profitDisp: toDisp(netProfit),
@@ -594,9 +603,21 @@ export const DashboardView: React.FC = () => {
         acc.guests += b.guests;
         acc.onlineCount += b.onlineCount;
         acc.onlineValue += b.onlineValue;
+        acc.extraDiscount += b.extraDiscount;
+        acc.extraDiscountBills += b.extraDiscountBills;
         return acc;
       },
-      { revenue: 0, cogs: 0, expenses: 0, paidBills: 0, guests: 0, onlineCount: 0, onlineValue: 0 }
+      {
+        revenue: 0,
+        cogs: 0,
+        expenses: 0,
+        paidBills: 0,
+        guests: 0,
+        onlineCount: 0,
+        onlineValue: 0,
+        extraDiscount: 0,
+        extraDiscountBills: 0,
+      }
     );
     const cashDiff = t.revenue - t.expenses;
     const netProfit = t.revenue - t.cogs - t.expenses;
@@ -804,6 +825,7 @@ export const DashboardView: React.FC = () => {
       tr(language, 'ແຂກເຂົ້າ', 'Guests'),
       tr(language, 'ບິນຊຳລະແລ້ວ', 'Paid Bills'),
       tr(language, 'ອໍເດີ້ອອນລາຍ', 'Online Orders'),
+      `${tr(language, 'ສ່ວນຕ່າງສ່ວນຫຼຸດເພີ່ມ', 'Extra Discount Variance')} (${displayCurrency})`,
       `${tr(language, 'ລາຍຮັບ', 'Revenue')} (${displayCurrency})`,
       `${tr(language, 'ຕົ້ນທຶນ COGS', 'COGS')} (${displayCurrency})`,
       `${tr(language, 'ລາຍຈ່າຍ', 'Expenses')} (${displayCurrency})`,
@@ -816,6 +838,7 @@ export const DashboardView: React.FC = () => {
       b.guests,
       b.paidBills,
       b.onlineCount,
+      Math.round(toDisp(b.extraDiscount)),
       Math.round(toDisp(b.revenue)),
       Math.round(toDisp(b.cogs)),
       Math.round(toDisp(b.expenses)),
@@ -828,6 +851,7 @@ export const DashboardView: React.FC = () => {
       seriesTotals.guests,
       seriesTotals.paidBills,
       seriesTotals.onlineCount,
+      Math.round(toDisp(seriesTotals.extraDiscount)),
       Math.round(toDisp(seriesTotals.revenue)),
       Math.round(toDisp(seriesTotals.cogs)),
       Math.round(toDisp(seriesTotals.expenses)),
@@ -1002,16 +1026,29 @@ export const DashboardView: React.FC = () => {
               <TrendingUp className="w-5 h-5" />
             </div>
           </div>
-          <div className="flex flex-wrap items-center justify-between gap-2 pt-2.5 border-t border-[#F0EAE0]">
-            <DeltaBadge
-              current={currentBucket.revenue}
-              previous={prevBucket.revenue}
-              vsLabel={vsPrevLabel}
-            />
-            <span className="font-mono-num text-[11px] text-[#5C665E]">
-              {currentBucket.paidBills} {tr(language, 'ບິນ', 'bills')} ·{' '}
-              {tr(language, 'ກ່ອນ:', 'Prev:')} {formatDisp(prevBucket.revenue)}
-            </span>
+          <div className="space-y-1.5 pt-2.5 border-t border-[#F0EAE0]">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <DeltaBadge
+                current={currentBucket.revenue}
+                previous={prevBucket.revenue}
+                vsLabel={vsPrevLabel}
+              />
+              <span className="font-mono-num text-[11px] text-[#5C665E]">
+                {currentBucket.paidBills} {tr(language, 'ບິນ', 'bills')} ·{' '}
+                {tr(language, 'ກ່ອນ:', 'Prev:')} {formatDisp(prevBucket.revenue)}
+              </span>
+            </div>
+            <div className="flex items-center justify-between gap-2 text-[11px] font-mono-num bg-amber-50/75 border border-amber-200/80 rounded-lg px-2 py-1">
+              <span className="font-sans font-semibold text-[#92400E]">
+                {tr(language, 'ສ່ວນຕ່າງສ່ວນຫຼຸດເພີ່ມ:', 'Extra Discount Variance:')}
+              </span>
+              <span className="font-bold text-[#B45309]">
+                -{formatDisp(currentBucket.extraDiscount)}{' '}
+                <span className="font-normal text-[#6B756D]">
+                  ({currentBucket.extraDiscountBills} {tr(language, 'ບິນ', 'bills')})
+                </span>
+              </span>
+            </div>
           </div>
         </div>
 
@@ -1535,11 +1572,17 @@ export const DashboardView: React.FC = () => {
           </div>
 
           {/* Series Summary Strip */}
-          <div className="grid grid-cols-4 gap-2.5 pt-3 border-t border-[#F0EAE0] text-xs">
+          <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5 pt-3 border-t border-[#F0EAE0] text-xs">
             <div className="rounded-xl bg-[#FAF7F2] px-3 py-2">
               <div className="text-[11px] text-[#6B756D]">{tr(language, 'ລວມລາຍຮັບຊ່ວງນີ້', 'Range Revenue')}</div>
               <div className="font-mono-num font-bold text-[#14532D] mt-0.5">
                 {formatDisp(seriesTotals.revenue)}
+              </div>
+            </div>
+            <div className="rounded-xl bg-amber-50/75 border border-amber-200/70 px-3 py-2">
+              <div className="text-[11px] text-[#92400E]">{tr(language, 'ສ່ວນຕ່າງສ່ວນຫຼຸດເພີ່ມ', 'Extra Disc. Diff')}</div>
+              <div className="font-mono-num font-bold text-[#B45309] mt-0.5">
+                -{formatDisp(seriesTotals.extraDiscount)}
               </div>
             </div>
             <div className="rounded-xl bg-[#FAF7F2] px-3 py-2">
@@ -1838,6 +1881,9 @@ export const DashboardView: React.FC = () => {
                 <th className="py-2.5 px-3 font-bold text-right">{tr(language, 'ແຂກເຂົ້າ', 'Guests')}</th>
                 <th className="py-2.5 px-3 font-bold text-right">{tr(language, 'ບິນ', 'Bills')}</th>
                 <th className="py-2.5 px-3 font-bold text-right">{tr(language, 'ອອນລາຍ', 'Online')}</th>
+                <th className="py-2.5 px-3 font-bold text-right text-[#B45309]">
+                  {tr(language, 'ສ່ວນຫຼຸດເພີ່ມ', 'Extra Disc.')}
+                </th>
                 <th className="py-2.5 px-3 font-bold text-right text-[#14532D]">
                   {tr(language, 'ລາຍຮັບ', 'Revenue')}
                 </th>
@@ -1888,6 +1934,9 @@ export const DashboardView: React.FC = () => {
                     <td className="py-2.5 px-3 text-right">{row.guests || '0'}</td>
                     <td className="py-2.5 px-3 text-right">{row.paidBills || '0'}</td>
                     <td className="py-2.5 px-3 text-right text-[#0F766E]">{row.onlineCount || '0'}</td>
+                    <td className="py-2.5 px-3 text-right font-semibold text-[#B45309]">
+                      {row.extraDiscount > 0 ? `-${formatDisp(row.extraDiscount)}` : '0'}
+                    </td>
                     <td className="py-2.5 px-3 text-right font-semibold text-[#14532D]">
                       {formatDisp(row.revenue)}
                     </td>
@@ -1937,6 +1986,9 @@ export const DashboardView: React.FC = () => {
                 <td className="py-3 px-3 text-right">{seriesTotals.paidBills.toLocaleString()}</td>
                 <td className="py-3 px-3 text-right text-[#0F766E]">
                   {seriesTotals.onlineCount.toLocaleString()}
+                </td>
+                <td className="py-3 px-3 text-right text-[#B45309]">
+                  {seriesTotals.extraDiscount > 0 ? `-${formatDisp(seriesTotals.extraDiscount)}` : '0'}
                 </td>
                 <td className="py-3 px-3 text-right text-[#14532D]">
                   {formatDisp(seriesTotals.revenue)}
@@ -2052,6 +2104,11 @@ export const DashboardView: React.FC = () => {
                   </div>
                   <div className="text-right font-mono-num shrink-0">
                     <div className="font-bold text-[#14532D]">{formatDisp(o.netTotal)}</div>
+                    {(o.discountAmount || 0) > 0 && (
+                      <div className="text-[10px] font-semibold text-[#B45309]">
+                        {tr(language, 'ຫຼຸດເພີ່ມ', 'Extra')} -{formatDisp(o.discountAmount)}
+                      </div>
+                    )}
                     <div
                       className={`text-[10px] font-semibold ${
                         o.paymentStatus === 'paid'

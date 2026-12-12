@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { CafeProvider, useCafe } from './context/CafeContext';
-import { AppView, StationType } from './types/cafe';
+import { AlertJumpTarget, AppView, StationType } from './types/cafe';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { AuthGate } from './components/AuthGate';
 import { LayoutShell } from './components/LayoutShell';
@@ -101,8 +101,10 @@ function parseInitialRoute(): InitialRouteConfig {
       normalizedPath === '/menu' ||
       normalizedPath === '/storefront';
 
+    const isDashboard = viewParam === 'dashboard' || normalizedPath === '/dashboard';
+
     return {
-      view: isStorefront ? 'storefront' : 'pos',
+      view: isStorefront ? 'storefront' : isDashboard ? 'dashboard' : 'pos',
       wantsStaffPortal: !isStorefront,
       branchId,
       kdsStation: 'all',
@@ -137,7 +139,14 @@ const AppContent: React.FC = () => {
   const [kdsKioskMode, setKdsKioskMode] = useState(initialRoute.kdsKiosk);
   const [posTableId, setPosTableId] = useState<string | null>(null);
   const [posOrderId, setPosOrderId] = useState<string | null>(null);
+  const [posOnlineOrderId, setPosOnlineOrderId] = useState<string | null>(null);
+  const [posReservationId, setPosReservationId] = useState<string | null>(null);
   const [posEnterSignal, setPosEnterSignal] = useState<number>(0);
+  const [kdsEnterSignal, setKdsEnterSignal] = useState<number>(0);
+  const [kdsHighlightTicketId, setKdsHighlightTicketId] = useState<string | null>(null);
+  const [onlineHighlightOrderId, setOnlineHighlightOrderId] = useState<string | null>(null);
+  const [onlineHighlightResId, setOnlineHighlightResId] = useState<string | null>(null);
+  const [inventoryHighlightId, setInventoryHighlightId] = useState<string | null>(null);
   const [recipeProductId, setRecipeProductId] = useState<string | null>(null);
   const appliedUrlBranchRef = useRef(false);
   const syncedPublicUrlRef = useRef(false);
@@ -213,7 +222,9 @@ const AppContent: React.FC = () => {
       { view: 'members', module: 'members' },
       { view: 'dashboard', module: 'dashboard' },
     ];
-    if (activeView !== 'pos' || hasPermission('pos', 'view')) return;
+    const currentPermModule =
+      activeView === 'promotions' ? 'menu' : (activeView as Parameters<typeof hasPermission>[0]);
+    if (hasPermission(currentPermModule, 'view')) return;
     const firstAllowed = priority.find((p) => hasPermission(p.module, 'view'));
     if (firstAllowed) setActiveView(firstAllowed.view);
   }, [userProfile, activeView, hasPermission]);
@@ -280,14 +291,63 @@ const AppContent: React.FC = () => {
 
   const jumpToPosTable = (tableId: string) => {
     setPosOrderId(null);
+    setPosOnlineOrderId(null);
+    setPosReservationId(null);
     setPosTableId(tableId);
     setActiveView('pos');
   };
 
   const jumpToPosOrder = (orderId: string) => {
     setPosTableId(null);
+    setPosOnlineOrderId(null);
+    setPosReservationId(null);
     setPosOrderId(orderId);
     setActiveView('pos');
+  };
+
+  const handleNavigateAlert = (target: AlertJumpTarget) => {
+    if (target.view === 'pos') {
+      setPosTableId(null);
+      if (target.onlineOrderId) {
+        setPosOrderId(null);
+        setPosReservationId(null);
+        setPosOnlineOrderId(target.onlineOrderId);
+      } else if (target.reservationId) {
+        setPosOrderId(null);
+        setPosOnlineOrderId(null);
+        setPosReservationId(target.reservationId);
+      } else if (target.posOrderId) {
+        setPosOnlineOrderId(null);
+        setPosReservationId(null);
+        setPosOrderId(target.posOrderId);
+      }
+      setActiveView('pos');
+      return;
+    }
+
+    if (target.view === 'kds') {
+      setKdsHighlightTicketId(target.kdsTicketId || null);
+      if (!target.kdsTicketId) {
+        setKdsEnterSignal((s) => s + 1);
+      }
+      setActiveView('kds');
+      return;
+    }
+
+    if (target.view === 'online_orders') {
+      setOnlineHighlightOrderId(target.onlineOrderId || null);
+      setOnlineHighlightResId(target.reservationId || null);
+      setActiveView('online_orders');
+      return;
+    }
+
+    if (target.view === 'inventory') {
+      setInventoryHighlightId(target.ingredientId || null);
+      setActiveView('inventory');
+      return;
+    }
+
+    setActiveView(target.view);
   };
 
   if (activeView === 'kds' && kdsKioskMode && hasPermission('kds', 'view')) {
@@ -297,7 +357,10 @@ const AppContent: React.FC = () => {
         initialStation={initialRoute.kdsStation}
         initialKiosk
         initialDisplayOnly={initialRoute.kdsDisplayOnly}
-        onExitKiosk={() => setKdsKioskMode(false)}
+        onExitKiosk={() => {
+          setKdsKioskMode(false);
+          setKdsEnterSignal((s) => s + 1);
+        }}
       />
     );
   }
@@ -305,11 +368,17 @@ const AppContent: React.FC = () => {
   return (
     <LayoutShell
       activeView={activeView}
+      onNavigateAlert={handleNavigateAlert}
       onSelectView={(nextView) => {
         if (nextView === 'pos') {
           setPosTableId(null);
           setPosOrderId(null);
+          setPosOnlineOrderId(null);
+          setPosReservationId(null);
           setPosEnterSignal((s) => s + 1);
+        } else if (nextView === 'kds') {
+          setKdsHighlightTicketId(null);
+          setKdsEnterSignal((s) => s + 1);
         }
         setActiveView(nextView);
       }}
@@ -318,9 +387,13 @@ const AppContent: React.FC = () => {
         <PosView
           preselectedTableId={posTableId}
           preselectedOrderId={posOrderId}
+          preselectedOnlineOrderId={posOnlineOrderId}
+          preselectedReservationId={posReservationId}
           posEnterSignal={posEnterSignal}
           onClearPreselectedTable={() => setPosTableId(null)}
           onClearPreselectedOrder={() => setPosOrderId(null)}
+          onClearPreselectedOnlineOrder={() => setPosOnlineOrderId(null)}
+          onClearPreselectedReservation={() => setPosReservationId(null)}
           onOpenRecipe={jumpToRecipe}
         />
       )}
@@ -330,15 +403,32 @@ const AppContent: React.FC = () => {
           onOpenOrderInPos={jumpToPosOrder}
           initialStation={initialRoute.kdsStation}
           initialDisplayOnly={initialRoute.kdsDisplayOnly}
+          enterSignal={kdsEnterSignal}
+          highlightTicketId={kdsHighlightTicketId}
+          onClearHighlightTicket={() => setKdsHighlightTicketId(null)}
         />
       )}
       {activeView === 'recipes' && <RecipesView selectedProductId={recipeProductId} />}
       {activeView === 'members' && <MembersView />}
       {activeView === 'promotions' && <PromotionsView />}
       {activeView === 'menu' && <MenuView onOpenRecipe={jumpToRecipe} />}
-      {activeView === 'inventory' && <InventoryView />}
+      {activeView === 'inventory' && (
+        <InventoryView
+          highlightIngredientId={inventoryHighlightId}
+          onClearHighlightIngredient={() => setInventoryHighlightId(null)}
+        />
+      )}
       {activeView === 'online_orders' && (
-        <OnlineOrdersView onOpenTableInPos={jumpToPosTable} onOpenOrderInPos={jumpToPosOrder} />
+        <OnlineOrdersView
+          onOpenTableInPos={jumpToPosTable}
+          onOpenOrderInPos={jumpToPosOrder}
+          highlightOnlineOrderId={onlineHighlightOrderId}
+          highlightReservationId={onlineHighlightResId}
+          onClearHighlight={() => {
+            setOnlineHighlightOrderId(null);
+            setOnlineHighlightResId(null);
+          }}
+        />
       )}
       {activeView === 'dashboard' && <DashboardView />}
       {activeView === 'finance' && <FinanceView />}

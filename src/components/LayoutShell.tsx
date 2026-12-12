@@ -19,7 +19,7 @@ import {
   UtensilsCrossed,
   Wallet,
 } from 'lucide-react';
-import { AppView, CurrencyCode, ModuleKey } from '../types/cafe';
+import { AlertJumpTarget, AppView, CurrencyCode, ModuleKey } from '../types/cafe';
 import { useCafe } from '../context/CafeContext';
 import { BrandLogo } from './BrandLogo';
 import { HorizontalScrollStrip } from './HorizontalScrollStrip';
@@ -34,6 +34,7 @@ import { LABELS, MODULE_LABELS, ROLE_LABELS, tr } from '../constants/i18n';
 interface Props {
   activeView: AppView;
   onSelectView: (view: AppView) => void;
+  onNavigateAlert?: (target: AlertJumpTarget) => void;
   children: React.ReactNode;
 }
 
@@ -89,7 +90,12 @@ const MenuToggleIcon: React.FC<{ isOpen: boolean; className?: string }> = ({
   </svg>
 );
 
-export const LayoutShell: React.FC<Props> = ({ activeView, onSelectView, children }) => {
+export const LayoutShell: React.FC<Props> = ({
+  activeView,
+  onSelectView,
+  onNavigateAlert,
+  children,
+}) => {
   const {
     userProfile,
     settings,
@@ -345,7 +351,7 @@ export const LayoutShell: React.FC<Props> = ({ activeView, onSelectView, childre
         </div>
 
         <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 flex-1 justify-end">
-          <OrderAlertCenter onSelectView={onSelectView} />
+          <OrderAlertCenter onSelectView={onSelectView} onNavigateAlert={onNavigateAlert} />
           <HorizontalScrollStrip className="min-w-0 flex items-center py-0.5">
             <div className="flex items-center gap-1.5 sm:gap-2.5 ml-auto shrink-0">
               {branches.length > 0 && (

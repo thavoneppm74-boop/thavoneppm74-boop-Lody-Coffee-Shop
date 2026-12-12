@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Calendar,
   CheckCheck,
@@ -30,6 +30,9 @@ import { tr } from '../constants/i18n';
 interface Props {
   onOpenTableInPos?: (tableId: string) => void;
   onOpenOrderInPos?: (orderId: string) => void;
+  highlightOnlineOrderId?: string | null;
+  highlightReservationId?: string | null;
+  onClearHighlight?: () => void;
 }
 
 type MainTab = 'pending' | 'active' | 'history';
@@ -86,7 +89,11 @@ const RES_STATUS_META: Record<ReservationStatus, { lo: string; en: string; cls: 
  * All confirmations, payment verifications, handover, and billing actions are
  * centralized inside POS → ອອນລາຍ / ຈອງ.
  */
-export const OnlineOrdersView: React.FC<Props> = () => {
+export const OnlineOrdersView: React.FC<Props> = ({
+  highlightOnlineOrderId,
+  highlightReservationId,
+  onClearHighlight,
+}) => {
   const {
     language,
     activeBranchId,
@@ -106,6 +113,46 @@ export const OnlineOrdersView: React.FC<Props> = () => {
   const [histMonth, setHistMonth] = useState<string>(() => formatDateYYYYMMDD(Date.now()).slice(0, 7));
   const [histStatus, setHistStatus] = useState<'all' | 'completed' | 'cancelled'>('all');
   const [search, setSearch] = useState('');
+  const [activeHighlightId, setActiveHighlightId] = useState<string | null>(null);
+
+  useEffect(() => {
+    const targetId = highlightOnlineOrderId || highlightReservationId;
+    if (!targetId) return;
+
+    if (highlightOnlineOrderId) {
+      const ord = onlineOrders.find((o) => o.id === highlightOnlineOrderId);
+      if (ord) {
+        if (ord.status === 'received') setMainTab('pending');
+        else if (ord.status === 'completed' || ord.status === 'cancelled') setMainTab('history');
+        else setMainTab('active');
+      }
+    } else if (highlightReservationId) {
+      const res = reservations.find((r) => r.id === highlightReservationId);
+      if (res) {
+        if (res.status === 'pending') setMainTab('pending');
+        else if (res.status === 'completed' || res.status === 'cancelled') setMainTab('history');
+        else setMainTab('active');
+      }
+    }
+    setTypeFilter('all');
+    setSearch('');
+    setActiveHighlightId(targetId);
+    onClearHighlight?.();
+
+    const scrollTimer = window.setTimeout(() => {
+      const el = document.querySelector(`[data-highlight-id="${targetId}"]`);
+      if (el instanceof HTMLElement) {
+        el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }
+    }, 120);
+    const clearTimer = window.setTimeout(() => {
+      setActiveHighlightId((cur) => (cur === targetId ? null : cur));
+    }, 3500);
+    return () => {
+      window.clearTimeout(scrollTimer);
+      window.clearTimeout(clearTimer);
+    };
+  }, [highlightOnlineOrderId, highlightReservationId, onlineOrders, reservations, onClearHighlight]);
 
   const rates = settings?.exchangeRates || DEFAULT_EXCHANGE_RATES;
   const baseCurrency = settings?.baseCurrency || 'LAK';
@@ -536,7 +583,12 @@ export const OnlineOrdersView: React.FC<Props> = () => {
                   return (
                     <div
                       key={ord.id}
-                      className="bg-white border border-[#E5DFD3] rounded-2xl p-4 flex flex-col justify-between gap-3 select-none"
+                      data-highlight-id={ord.id}
+                      className={`bg-white border rounded-2xl p-4 flex flex-col justify-between gap-3 select-none transition ${
+                        activeHighlightId === ord.id
+                          ? 'border-amber-500 ring-4 ring-amber-300 shadow-lg'
+                          : 'border-[#E5DFD3]'
+                      }`}
                     >
                       <div className="space-y-3">
                         <div className="flex items-start justify-between gap-2 border-b border-[#F0EAE0] pb-3">
@@ -710,7 +762,12 @@ export const OnlineOrdersView: React.FC<Props> = () => {
                   return (
                     <div
                       key={r.id}
-                      className="w-full sm:w-[228px] bg-violet-50/40 border-2 border-violet-300 rounded-xl p-2.5 flex flex-col justify-between gap-2 select-none"
+                      data-highlight-id={r.id}
+                      className={`w-full sm:w-[228px] bg-violet-50/40 border-2 rounded-xl p-2.5 flex flex-col justify-between gap-2 select-none transition ${
+                        activeHighlightId === r.id
+                          ? 'border-amber-500 ring-4 ring-amber-300 shadow-lg'
+                          : 'border-violet-300'
+                      }`}
                     >
                       <div className="space-y-1.5">
                         <div className="space-y-0.5">

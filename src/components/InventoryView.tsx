@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowDownCircle,
   ArrowUpCircle,
@@ -27,7 +27,15 @@ import { DraggableModal } from './DraggableModal';
 import { FormattedNumberInput } from './FormattedNumberInput';
 import { ConfirmModal } from './ConfirmModal';
 
-export const InventoryView: React.FC = () => {
+interface Props {
+  highlightIngredientId?: string | null;
+  onClearHighlightIngredient?: () => void;
+}
+
+export const InventoryView: React.FC<Props> = ({
+  highlightIngredientId,
+  onClearHighlightIngredient,
+}) => {
   const {
     language,
     userProfile,
@@ -57,7 +65,34 @@ export const InventoryView: React.FC = () => {
   const [collapsedCats, setCollapsedCats] = useState<Record<string, boolean>>({});
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | 'ok' | 'low' | 'out'>('all');
+  const [highlightedIngId, setHighlightedIngId] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!highlightIngredientId) return;
+    setTab('stock');
+    setSearch('');
+    setStatusFilter('all');
+    const target = ingredients.find((i) => i.id === highlightIngredientId);
+    if (target?.category) {
+      setCollapsedCats((prev) => ({ ...prev, [target.category]: false }));
+    }
+    setHighlightedIngId(highlightIngredientId);
+    onClearHighlightIngredient?.();
+    const scrollTimer = window.setTimeout(() => {
+      const el = document.querySelector(`[data-ingredient-id="${highlightIngredientId}"]`);
+      if (el instanceof HTMLElement) {
+        el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }
+    }, 120);
+    const clearTimer = window.setTimeout(() => {
+      setHighlightedIngId((cur) => (cur === highlightIngredientId ? null : cur));
+    }, 3500);
+    return () => {
+      window.clearTimeout(scrollTimer);
+      window.clearTimeout(clearTimer);
+    };
+  }, [highlightIngredientId, ingredients, onClearHighlightIngredient]);
 
   // Add / Edit ingredient modal
   const [modalOpen, setModalOpen] = useState(false);
@@ -875,7 +910,15 @@ export const InventoryView: React.FC = () => {
                     const qty = ing.branchStocks?.[activeBranchId] ?? 0;
                     const txCount = branchTxs.filter((t) => t.ingredientId === ing.id).length;
                     return (
-                      <tr key={ing.id} className="hover:bg-[#FAF7F2]/70">
+                      <tr
+                        key={ing.id}
+                        data-ingredient-id={ing.id}
+                        className={`transition ${
+                          highlightedIngId === ing.id
+                            ? 'bg-amber-100/90 ring-2 ring-inset ring-amber-500'
+                            : 'hover:bg-[#FAF7F2]/70'
+                        }`}
+                      >
                         <td className="px-3 py-2.5 text-center font-mono-num font-bold text-[#6B756D]">
                           {idx + 1}
                         </td>

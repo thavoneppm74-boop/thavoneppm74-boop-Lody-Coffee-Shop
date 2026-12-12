@@ -99,6 +99,10 @@ interface Props {
   onClearPreselectedTable?: () => void;
   preselectedOrderId?: string | null;
   onClearPreselectedOrder?: () => void;
+  preselectedOnlineOrderId?: string | null;
+  onClearPreselectedOnlineOrder?: () => void;
+  preselectedReservationId?: string | null;
+  onClearPreselectedReservation?: () => void;
   posEnterSignal?: number;
   onOpenRecipe: (productId: string) => void;
 }
@@ -153,6 +157,10 @@ export const PosView: React.FC<Props> = ({
   onClearPreselectedTable,
   preselectedOrderId,
   onClearPreselectedOrder,
+  preselectedOnlineOrderId,
+  onClearPreselectedOnlineOrder,
+  preselectedReservationId,
+  onClearPreselectedReservation,
   posEnterSignal,
   onOpenRecipe,
 }) => {
@@ -1296,7 +1304,7 @@ export const PosView: React.FC<Props> = ({
     allEntries.sort((a, b) => b.sortMs - a.sortMs);
 
     const summary = {
-      paid: { count: 0, amount: 0 },
+      paid: { count: 0, amount: 0, extraDiscount: 0 },
       open_active: { count: 0, amount: 0 },
       reservation: { count: 0, amount: 0 },
       credit: { count: 0, amount: 0 },
@@ -1307,6 +1315,9 @@ export const PosView: React.FC<Props> = ({
     for (const item of allEntries) {
       summary[item.kind].count += 1;
       summary[item.kind].amount += item.amount;
+      if (item.kind === 'paid' && 'order' in item) {
+        summary.paid.extraDiscount += item.order.discountAmount || 0;
+      }
     }
 
     const filtered =
@@ -1572,6 +1583,28 @@ export const PosView: React.FC<Props> = ({
       onClearPreselectedOrder?.();
     }
   }, [preselectedOrderId, orders, onlineOrders, reservations]);
+
+  // Sync preselected OnlineOrder from Bell notifications
+  useEffect(() => {
+    if (!preselectedOnlineOrderId) return;
+    const foundOnline = onlineOrders.find((o) => o.id === preselectedOnlineOrderId);
+    if (!foundOnline) return;
+    setBillTab('online_booking');
+    loadOnlineOrderDirectly(foundOnline, foundOnline.linkedOrderId, true, true);
+    focusBillPanel(true);
+    onClearPreselectedOnlineOrder?.();
+  }, [preselectedOnlineOrderId, onlineOrders, orders]);
+
+  // Sync preselected TableReservation from Bell notifications
+  useEffect(() => {
+    if (!preselectedReservationId) return;
+    const foundRes = reservations.find((r) => r.id === preselectedReservationId);
+    if (!foundRes) return;
+    setBillTab('online_booking');
+    loadReservationDirectly(foundRes, foundRes.linkedOrderId, true);
+    focusBillPanel(true);
+    onClearPreselectedReservation?.();
+  }, [preselectedReservationId, reservations, orders]);
 
   const formatDisp = (baseAmt: number) =>
     formatMoney(convertFromBase(baseAmt, displayCurrency, rates, baseCurrency), displayCurrency);
@@ -1903,6 +1936,17 @@ export const PosView: React.FC<Props> = ({
     savePosOrder,
   ]);
 
+  const currentOrderTickets = useMemo(
+    () => (editingOrderId ? ticketsByOrderId.get(editingOrderId) || [] : []),
+    [editingOrderId, ticketsByOrderId]
+  );
+  const hasAnyKdsCompleted = currentOrderTickets.some(
+    (t) => t.status === 'ready' || t.status === 'served'
+  );
+  const hasAnyKdsIncomplete = currentOrderTickets.some(
+    (t) => t.status === 'pending' || t.status === 'preparing'
+  );
+
   const canCheckout =
     !busy &&
     canEditPos &&
@@ -1914,7 +1958,7 @@ export const PosView: React.FC<Props> = ({
       ? onlineKdsDoneForBill &&
         (linkedActiveOnlineOrder.paymentStatus === 'verified' ||
           Boolean(linkedActiveOnlineOrder.handedOver))
-      : currentKdsStage === 'served');
+      : currentKdsStage === 'served' || currentKdsStage === 'ready' || hasAnyKdsCompleted);
 
   const checkoutBlockReason = useMemo(() => {
     if (cart.length === 0 || canCheckout) return null;
@@ -1963,28 +2007,21 @@ export const PosView: React.FC<Props> = ({
     if (currentKdsStage === 'pending') {
       return tr(
         language,
-        'ລໍຖ້າຄົວ/ບາຮັບອໍເດີ້ ແລະ ກົດ "ເສີບແລ້ວ" ຈຶ່ງເກັບເງິນໄດ້',
-        'Waiting for Kitchen/Bar to accept & mark Served'
+        'ລໍຖ້າຄົວ/ບາຮັບອໍເດີ້ ແລະ ແຕ່ງສຳເລັດກ່ອນຈຶ່ງເກັບເງິນໄດ້',
+        'Waiting for Kitchen/Bar to accept & finish items'
       );
     }
     if (currentKdsStage === 'preparing') {
       return tr(
         language,
-        'ຄົວ/ບາກຳລັງດຳເນີນ — ລໍຖ້າກົດ "ເສີບແລ້ວ" ຈຶ່ງເກັບເງິນໄດ້',
-        'Preparing in KDS — checkout unlocks when Served'
-      );
-    }
-    if (currentKdsStage === 'ready') {
-      return tr(
-        language,
-        'ພ້ອມເສີບແລ້ວ — ລໍຖ້າກົດ "ເສີບແລ້ວ ✓" ໃນຈໍ KDS ກ່ອນເກັບເງິນ',
-        'Ready in KDS — mark Served to unlock checkout'
+        'ຄົວ/ບາກຳລັງດຳເນີນ — ລໍຖ້າແຕ່ງສຳເລັດກ່ອນຈຶ່ງເກັບເງິນໄດ້',
+        'Preparing in KDS — checkout unlocks once ready or served'
       );
     }
     return tr(
       language,
-      'ລໍຖ້າຄົວ/ບາກົດ "ເສີບແລ້ວ" ຈຶ່ງເກັບເງິນໄດ້',
-      'Waiting for KDS status Served to unlock checkout'
+      'ລໍຖ້າຄົວ/ບາແຕ່ງສຳເລັດກ່ອນຈຶ່ງເກັບເງິນໄດ້',
+      'Waiting for KDS items to be ready or served'
     );
   }, [
     cart.length,
@@ -2039,18 +2076,23 @@ export const PosView: React.FC<Props> = ({
     ? Math.min(
         selectedMember.points,
         Math.floor(
-          Math.max(0, subtotal - memberDiscountAmount - promoDiscountAmount - manualDiscount) /
+          Math.max(0, subtotal - memberDiscountAmount - promoDiscountAmount) /
             Math.max(1, loyalty.pointValueBase)
         )
       )
     : 0;
   const safePointsRedeemed = selectedMember ? Math.min(pointsToRedeem, maxRedeemablePoints) : 0;
   const pointsDiscountAmount = safePointsRedeemed * loyalty.pointValueBase;
-  const totalDiscount = manualDiscount + memberDiscountAmount + promoDiscountAmount + pointsDiscountAmount;
-  const afterDiscount = Math.max(0, subtotal - totalDiscount);
-  const serviceAmt = Math.round(afterDiscount * ((settings?.serviceChargeRate || 0) / 100));
-  const taxAmt = Math.round((afterDiscount + serviceAmt) * ((settings?.taxRate || 0) / 100));
-  const netTotal = Math.max(0, afterDiscount + serviceAmt + taxAmt);
+  const preTaxDiscount = Math.min(
+    subtotal,
+    memberDiscountAmount + promoDiscountAmount + pointsDiscountAmount
+  );
+  const afterPreTaxDiscount = Math.max(0, subtotal - preTaxDiscount);
+  const serviceAmt = Math.round(afterPreTaxDiscount * ((settings?.serviceChargeRate || 0) / 100));
+  const taxAmt = Math.round((afterPreTaxDiscount + serviceAmt) * ((settings?.taxRate || 0) / 100));
+  const totalBeforeExtraDiscount = Math.max(0, afterPreTaxDiscount + serviceAmt + taxAmt);
+  const appliedManualDiscount = Math.min(totalBeforeExtraDiscount, Math.max(0, manualDiscount));
+  const netTotal = Math.max(0, totalBeforeExtraDiscount - appliedManualDiscount);
   const previewEarnPoints = selectedMember
     ? calculatePointsEarned(netTotal, selectedMember.tier, loyalty)
     : 0;
@@ -2061,13 +2103,14 @@ export const PosView: React.FC<Props> = ({
       fn();
       return;
     }
+    const baseForPct = totalBeforeExtraDiscount > 0 ? totalBeforeExtraDiscount : subtotal;
     const need =
       (kind === 'void' && cfg.requireForVoid) ||
       (kind === 'credit' && cfg.requireForCredit) ||
       (kind === 'discount' &&
         cfg.requireForDiscount &&
-        subtotal > 0 &&
-        (manualDiscount / subtotal) * 100 >= (cfg.discountThresholdPct ?? 10));
+        baseForPct > 0 &&
+        (appliedManualDiscount / baseForPct) * 100 >= (cfg.discountThresholdPct ?? 10));
     if (need) {
       setPinPrompt({ label, action: fn });
     } else {
@@ -2271,7 +2314,7 @@ export const PosView: React.FC<Props> = ({
           customerName: customerName.trim() || selectedMember?.name || undefined,
           customerPhone: customerPhone.trim() || selectedMember?.phone || undefined,
           items: cart,
-          discountAmount: manualDiscount,
+          discountAmount: appliedManualDiscount,
           memberDiscountAmount,
           pointsRedeemed: safePointsRedeemed,
           pointsDiscountAmount,
@@ -2361,7 +2404,7 @@ export const PosView: React.FC<Props> = ({
         customerName: customerName.trim() || selectedMember?.name || undefined,
         customerPhone: customerPhone.trim() || selectedMember?.phone || undefined,
         items: cart,
-        discountAmount: manualDiscount,
+        discountAmount: appliedManualDiscount,
         memberDiscountAmount,
         promoId: effectivePromoId,
         promoName: effectivePromoName,
@@ -2439,7 +2482,7 @@ export const PosView: React.FC<Props> = ({
         customerName: customerName.trim() || selectedMember?.name || undefined,
         customerPhone: customerPhone.trim() || selectedMember?.phone || undefined,
         items: cart,
-        discountAmount: manualDiscount,
+        discountAmount: appliedManualDiscount,
         memberDiscountAmount,
         promoId: effectivePromoId,
         promoName: effectivePromoName,
@@ -2552,7 +2595,7 @@ export const PosView: React.FC<Props> = ({
         customerName: customerName.trim() || selectedMember?.name || undefined,
         customerPhone: customerPhone.trim() || selectedMember?.phone || undefined,
         items: cart,
-        discountAmount: manualDiscount,
+        discountAmount: appliedManualDiscount,
         memberDiscountAmount,
         promoId: effectivePromoId,
         promoName: effectivePromoName,
@@ -2630,10 +2673,11 @@ export const PosView: React.FC<Props> = ({
     );
     if (!allowDraft && (!canCheckout || !editingOrderId)) return;
     if (allowDraft && (cart.length === 0 || !canSendCurrentOrder)) return;
-    const discPct = subtotal > 0 ? Math.round((manualDiscount / subtotal) * 100) : 0;
+    const baseForPct = totalBeforeExtraDiscount > 0 ? totalBeforeExtraDiscount : subtotal;
+    const discPct = baseForPct > 0 ? Math.round((appliedManualDiscount / baseForPct) * 100) : 0;
     runWithPinCheck(
       'discount',
-      tr(language, `ຢືນຢັນສ່ວນຫຼຸດ ${discPct}% (${formatDisp(manualDiscount)})`, `Approve ${discPct}% discount`),
+      tr(language, `ຢືນຢັນສ່ວນຫຼຸດ ${discPct}% (${formatDisp(appliedManualDiscount)})`, `Approve ${discPct}% discount`),
       () => void proceedOpenPaymentModal(opts)
     );
   };
@@ -2721,7 +2765,7 @@ export const PosView: React.FC<Props> = ({
           customerName: customerName.trim() || selectedMember?.name || undefined,
           customerPhone: customerPhone.trim() || selectedMember?.phone || undefined,
           items: cart,
-          discountAmount: manualDiscount,
+          discountAmount: appliedManualDiscount,
           memberDiscountAmount,
           promoId: effectivePromoId,
           promoName: effectivePromoName,
@@ -2729,7 +2773,7 @@ export const PosView: React.FC<Props> = ({
           promoDiscountAmount,
           pointsRedeemed: safePointsRedeemed,
           pointsDiscountAmount,
-          note: billNote.trim(),
+          note: (payIsCredit ? creditNote.trim() : '') || billNote.trim(),
           sendToKitchen: false,
           skipTableSync: true,
         });
@@ -2796,12 +2840,15 @@ export const PosView: React.FC<Props> = ({
           currency: baseCurrency,
           exchangeRatesSnapshot: rates,
           subtotal,
-          discountAmount: manualDiscount,
+          discountAmount: appliedManualDiscount,
           serviceChargeAmount: serviceAmt,
           taxAmount: taxAmt,
           cogsCost: 0,
           createdByUid: userProfile?.uid || '',
         }),
+        discountAmount: appliedManualDiscount,
+        serviceChargeAmount: serviceAmt,
+        taxAmount: taxAmt,
         status: 'completed',
         paymentStatus: previewPayStatus,
         netTotal,
@@ -2810,7 +2857,7 @@ export const PosView: React.FC<Props> = ({
         isCredit: payIsCredit,
         creditDueDate: payIsCredit ? creditDueDate || undefined : undefined,
         creditNote: payIsCredit ? creditNote.trim() || undefined : undefined,
-        note: billNote.trim() || completed?.note,
+        note: (payIsCredit ? creditNote.trim() : '') || billNote.trim() || completed?.note,
         promoId: effectivePromoId,
         promoName: effectivePromoName,
         promoCode: effectivePromoCode,
@@ -2840,7 +2887,7 @@ export const PosView: React.FC<Props> = ({
         currency: baseCurrency,
         displayCurrency,
         subtotal,
-        manualDiscount,
+        manualDiscount: appliedManualDiscount,
         memberDiscount: memberDiscountAmount,
         promoDiscount: promoDiscountAmount,
         promoName: effectivePromoName,
@@ -3153,7 +3200,7 @@ export const PosView: React.FC<Props> = ({
       currency: baseCurrency,
       displayCurrency,
       subtotal,
-      manualDiscount,
+      manualDiscount: appliedManualDiscount,
       memberDiscount: memberDiscountAmount,
       promoDiscount: promoDiscountAmount,
       promoName: effectivePromoName,
@@ -5882,22 +5929,15 @@ export const PosView: React.FC<Props> = ({
               )}
             </div>
 
-            {/* Bill Note & Promotions */}
-            {cart.length > 0 && (
+            {/* Incoming Note (read-only if from online/reservation) & Promotions */}
+            {cart.length > 0 && (billNote.trim() || activePosPromos.length > 0) && (
               <div className="space-y-2 border-t border-[#F0EAE0] pt-2.5 text-xs">
-                <div className="relative">
-                  <FileText className="w-3.5 h-3.5 text-[#6B756D] absolute left-2.5 top-1/2 -translate-y-1/2" />
-                  <input
-                    value={billNote}
-                    onChange={(e) => setBillNote(e.target.value)}
-                    placeholder={tr(
-                      language,
-                      'ໝາຍເຫດບິນ (ເຊັ່ນ: ນັດມາຈ່າຍມື້ອື່ນ, ລູກຄ້າປະຈຳ...)',
-                      'Bill note (e.g. pay tomorrow, special request...)'
-                    )}
-                    className="w-full pl-8 pr-2.5 py-1.5 rounded-lg border border-[#E5DFD3] bg-[#FAF7F2] text-[11px] focus:outline-none focus:border-[#14532D]"
-                  />
-                </div>
+                {billNote.trim() && (
+                  <div className="flex items-start gap-1.5 px-2.5 py-1.5 rounded-lg border border-[#E5DFD3] bg-[#FAF7F2] text-[11px] text-[#4B554E]">
+                    <FileText className="w-3.5 h-3.5 text-[#14532D] shrink-0 mt-0.5" />
+                    <span className="break-words">{billNote.trim()}</span>
+                  </div>
+                )}
 
                 {activePosPromos.length > 0 && (
                   <div className="p-2 rounded-xl bg-[#FAF7F2] border border-[#E5DFD3] space-y-1.5">
@@ -5963,7 +6003,7 @@ export const PosView: React.FC<Props> = ({
               </div>
             )}
 
-            {/* Totals & Discount */}
+            {/* Totals & Extra Discount (placed below Total Due) */}
             <div className="border-t border-[#E5DFD3] pt-3 space-y-1.5 text-xs">
               <div className="flex justify-between text-[#5C665E]">
                 <span>{tr(language, 'ລວມຍ່ອຍ', 'Subtotal')}</span>
@@ -6008,14 +6048,6 @@ export const PosView: React.FC<Props> = ({
                   </span>
                 </div>
               )}
-              <div className="flex justify-between items-center text-[#5C665E]">
-                <span>{tr(language, 'ສ່ວນຫຼຸດເພີ່ມ (₭)', 'Extra Discount')}</span>
-                <FormattedNumberInput
-                  value={manualDiscount}
-                  onChange={setManualDiscount}
-                  className="w-24 px-2 py-1 rounded-lg border border-[#E5DFD3] text-right text-xs bg-[#FAF7F2]"
-                />
-              </div>
               <div className="flex justify-between text-[#5C665E]">
                 <span>
                   {tr(
@@ -6036,8 +6068,23 @@ export const PosView: React.FC<Props> = ({
                 </span>
                 <span className="font-mono-num font-semibold">{formatDisp(taxAmt)}</span>
               </div>
-              <div className="flex justify-between items-center text-base font-bold text-[#1A241E] pt-2 border-t border-[#E5DFD3]">
+              <div className="flex justify-between items-center font-bold text-[#1A241E] pt-1.5 border-t border-dashed border-[#E5DFD3]">
                 <span>{tr(language, 'ຍອດຕ້ອງຊຳລະ', 'Total Due')}</span>
+                <span className="font-mono-num text-sm">
+                  {formatDisp(totalBeforeExtraDiscount)}
+                </span>
+              </div>
+              <div className="flex justify-between items-center text-[#5C665E]">
+                <span>{tr(language, 'ສ່ວນຫຼຸດເພີ່ມ (₭)', 'Extra Discount (₭)')}</span>
+                <FormattedNumberInput
+                  min={0}
+                  value={manualDiscount}
+                  onChange={setManualDiscount}
+                  className="w-24 px-2 py-1 rounded-lg border border-[#E5DFD3] text-right text-xs font-mono-num bg-[#FAF7F2]"
+                />
+              </div>
+              <div className="flex justify-between items-center text-base font-bold text-[#1A241E] pt-2 border-t border-[#E5DFD3]">
+                <span>{tr(language, 'ຍອດຈ່າຍຈິງ', 'Actual Payable')}</span>
                 <span className="font-mono-num text-lg text-[#14532D]">
                   {formatDisp(netTotal)}
                 </span>
@@ -6113,6 +6160,15 @@ export const PosView: React.FC<Props> = ({
                   {checkoutBlockReason && (
                     <div className="text-[11px] text-[#B45309] bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5 text-center font-medium">
                       {checkoutBlockReason}
+                    </div>
+                  )}
+                  {!checkoutBlockReason && hasAnyKdsCompleted && hasAnyKdsIncomplete && !linkedActiveOnlineOrder && (
+                    <div className="text-[11px] text-[#14532D] bg-emerald-50 border border-emerald-200 rounded-lg px-2.5 py-1.5 text-center font-medium">
+                      {tr(
+                        language,
+                        'ມີເມນູແຕ່ງສຳເລັດແລ້ວ · ຍັງມີບາງລາຍການກຳລັງເຮັດໃນຄົວ/ບາ (ສາມາດເກັບເງິນກ່ອນໄດ້)',
+                        'Some items are ready/served while others are still in KDS (early checkout enabled)'
+                      )}
                     </div>
                   )}
 
@@ -6224,7 +6280,7 @@ export const PosView: React.FC<Props> = ({
                       currency: ord?.currency || baseCurrency,
                       exchangeRatesSnapshot: ord?.exchangeRatesSnapshot || rates,
                       subtotal,
-                      discountAmount: manualDiscount,
+                      discountAmount: appliedManualDiscount,
                       memberDiscountAmount,
                       promoId: effectivePromoId,
                       promoName: effectivePromoName,
@@ -6710,11 +6766,11 @@ export const PosView: React.FC<Props> = ({
                 <span>{tr(language, 'ລວມຍ່ອຍ', 'Subtotal')}</span>
                 <span className="font-mono-num font-semibold">{formatDisp(subtotal)}</span>
               </div>
-              {memberDiscountAmount + promoDiscountAmount + pointsDiscountAmount + manualDiscount > 0 && (
-                <div className="flex justify-between text-[#B45309]">
-                  <span>{tr(language, 'ສ່ວນຫຼຸດລວມ', 'Total Discount')}</span>
+              {memberDiscountAmount + promoDiscountAmount + pointsDiscountAmount > 0 && (
+                <div className="flex justify-between text-emerald-700">
+                  <span>{tr(language, 'ສ່ວນຫຼຸດສະມາຊິກ / ໂປຣໂມຊັ້ນ', 'Member / Promo Discount')}</span>
                   <span className="font-mono-num font-semibold">
-                    -{formatDisp(memberDiscountAmount + promoDiscountAmount + pointsDiscountAmount + manualDiscount)}
+                    -{formatDisp(memberDiscountAmount + promoDiscountAmount + pointsDiscountAmount)}
                   </span>
                 </div>
               )}
@@ -6738,6 +6794,16 @@ export const PosView: React.FC<Props> = ({
                 </span>
                 <span className="font-mono-num font-semibold">{formatDisp(taxAmt)}</span>
               </div>
+              <div className="flex justify-between font-bold text-[#1A241E] pt-1 border-t border-dashed border-[#E5DFD3]">
+                <span>{tr(language, 'ຍອດຕ້ອງຊຳລະ', 'Total Due')}</span>
+                <span className="font-mono-num">{formatDisp(totalBeforeExtraDiscount)}</span>
+              </div>
+              {appliedManualDiscount > 0 && (
+                <div className="flex justify-between text-[#B45309] font-semibold">
+                  <span>{tr(language, 'ສ່ວນຫຼຸດເພີ່ມ', 'Extra Discount')}</span>
+                  <span className="font-mono-num">-{formatDisp(appliedManualDiscount)}</span>
+                </div>
+              )}
               {extraTablesDueBase > 0 && (
                 <div className="flex justify-between text-[#14532D] font-semibold">
                   <span>
@@ -6755,6 +6821,8 @@ export const PosView: React.FC<Props> = ({
               <div className="text-xs text-[#5C665E]">
                 {payIsCredit
                   ? tr(language, 'ຍອດບິນທັງໝົດ (ຕິດໜີ້)', 'Total Bill Amount (Credit)')
+                  : appliedManualDiscount > 0
+                  ? tr(language, 'ຍອດຈ່າຍຈິງ (ຢືນຢັນຮັບເງິນ)', 'Actual Payable (Confirm Payment)')
                   : tr(language, 'ຍອດທີ່ຕ້ອງຊຳລະ', 'Total Amount Due')}
               </div>
               <div className={`font-mono-num text-2xl font-bold mt-0.5 ${payIsCredit ? 'text-rose-700' : 'text-[#14532D]'}`}>
@@ -6860,14 +6928,23 @@ export const PosView: React.FC<Props> = ({
                 </div>
               </div>
               <div>
-                <label className="block font-semibold mb-1">
-                  {tr(language, 'ໝາຍເຫດການຕິດໜີ້', 'Credit Note')}
+                <label className="block font-semibold mb-1 text-rose-900">
+                  {tr(
+                    language,
+                    'ໝາຍເຫດບິນຕິດໜີ້ (ເຫດຜົນທີ່ຍັງບໍ່ທັນຈ່າຍ)',
+                    'Credit Note / Reason Unpaid'
+                  )}
                 </label>
-                <input
+                <textarea
+                  rows={2}
                   value={creditNote}
                   onChange={(e) => setCreditNote(e.target.value)}
-                  placeholder={tr(language, 'ເຊັ່ນ: ໂອນຈ່າຍວັນສຸກ, ບິນບໍລິສັດ...', 'e.g. Pay on Friday, corporate tab...')}
-                  className="w-full px-2.5 py-2 rounded-xl border border-rose-200 bg-white"
+                  placeholder={tr(
+                    language,
+                    'ເຊັ່ນ: ລູກຄ້າລືມເອົາກະເປົາເງິນມາ, ນັດໂອນຈ່າຍວັນສຸກ, ລໍຖ້າເບີກບິນບໍລິສັດ...',
+                    'e.g. Forgot wallet, paying Friday, awaiting corporate approval...'
+                  )}
+                  className="w-full px-2.5 py-2 rounded-xl border border-rose-200 bg-white focus:outline-none focus:border-rose-500"
                 />
               </div>
               <div className="px-2.5 py-1.5 rounded-lg bg-white/85 border border-rose-200 text-[11px] text-[#3E4740]">
@@ -7173,13 +7250,23 @@ export const PosView: React.FC<Props> = ({
           </div>
 
           <div className="flex flex-wrap items-center justify-between gap-2 bg-[#FAF7F2] border border-[#E5DFD3] rounded-xl px-3.5 py-2 text-xs">
-            <span className="font-semibold text-[#1A241E]">
-              {tr(language, 'ລວມທຸກປະເພດທີ່ພົບ:', 'All matching bills:')}{' '}
-              <strong className="font-mono-num text-[#14532D]">
-                {dailyBillsOverview.summary.totalCount}
-              </strong>{' '}
-              {tr(language, 'ລາຍການ', 'items')}
-            </span>
+            <div className="flex flex-wrap items-center gap-3">
+              <span className="font-semibold text-[#1A241E]">
+                {tr(language, 'ລວມທຸກປະເພດທີ່ພົບ:', 'All matching bills:')}{' '}
+                <strong className="font-mono-num text-[#14532D]">
+                  {dailyBillsOverview.summary.totalCount}
+                </strong>{' '}
+                {tr(language, 'ລາຍການ', 'items')}
+              </span>
+              {dailyBillsOverview.summary.paid.extraDiscount > 0 && (
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-amber-50 border border-amber-200 font-semibold text-[#92400E]">
+                  {tr(language, 'ສ່ວນຕ່າງສ່ວນຫຼຸດເພີ່ມ:', 'Extra Discount Variance:')}{' '}
+                  <strong className="font-mono-num">
+                    -{formatDisp(dailyBillsOverview.summary.paid.extraDiscount)}
+                  </strong>
+                </span>
+              )}
+            </div>
             <div className="flex items-center gap-3">
               {histStatus !== 'all' && (
                 <button
@@ -7268,20 +7355,27 @@ export const PosView: React.FC<Props> = ({
                     </div>
 
                     <div className="flex items-center gap-2 shrink-0">
-                      <div
-                        className={`font-mono-num font-bold text-sm ${
-                          entry.kind === 'cancelled'
-                            ? 'text-stone-400 line-through'
-                            : entry.kind === 'credit'
-                            ? 'text-rose-700'
-                            : entry.kind === 'open_active'
-                            ? 'text-[#B45309]'
-                            : entry.kind === 'reservation'
-                            ? 'text-violet-800'
-                            : 'text-[#14532D]'
-                        }`}
-                      >
-                        {formatDisp(entry.amount)}
+                      <div className="text-right">
+                        <div
+                          className={`font-mono-num font-bold text-sm ${
+                            entry.kind === 'cancelled'
+                              ? 'text-stone-400 line-through'
+                              : entry.kind === 'credit'
+                              ? 'text-rose-700'
+                              : entry.kind === 'open_active'
+                              ? 'text-[#B45309]'
+                              : entry.kind === 'reservation'
+                              ? 'text-violet-800'
+                              : 'text-[#14532D]'
+                          }`}
+                        >
+                          {formatDisp(entry.amount)}
+                        </div>
+                        {'order' in entry && (entry.order.discountAmount || 0) > 0 && (
+                          <div className="text-[10px] font-mono-num font-semibold text-[#B45309]">
+                            {tr(language, 'ຫຼຸດເພີ່ມ', 'Extra')} -{formatDisp(entry.order.discountAmount)}
+                          </div>
+                        )}
                       </div>
 
                       {'order' in entry && (entry.kind === 'open_active' || entry.kind === 'credit') && (

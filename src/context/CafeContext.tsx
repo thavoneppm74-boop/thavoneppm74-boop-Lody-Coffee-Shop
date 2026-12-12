@@ -1255,23 +1255,37 @@ export const CafeProvider: React.FC<{ children: React.ReactNode }> = ({ children
       const subtotal = Math.round(
         activeItems.reduce((sum, i) => sum + (Number(i.lineTotal) || 0), 0)
       );
-      const totalDiscounts = Math.min(
+      const preTaxDiscounts = Math.min(
         subtotal,
-        Math.max(0, manualDiscount) +
-          Math.max(0, memberDiscount) +
+        Math.max(0, memberDiscount) +
           Math.max(0, promoDiscount) +
           Math.max(0, pointsDiscount)
       );
-      const afterDiscounts = Math.max(0, subtotal - totalDiscounts);
+      const afterPreTaxDiscounts = Math.max(0, subtotal - preTaxDiscounts);
       const serviceRate = settings.serviceChargeRate || 0;
       const taxRate = settings.taxRate || 0;
-      const serviceChargeAmount = Math.round((afterDiscounts * serviceRate) / 100);
-      const taxAmount = Math.round(((afterDiscounts + serviceChargeAmount) * taxRate) / 100);
-      const netTotal = Math.max(0, afterDiscounts + serviceChargeAmount + taxAmount);
+      const serviceChargeAmount = Math.round((afterPreTaxDiscounts * serviceRate) / 100);
+      const taxAmount = Math.round(((afterPreTaxDiscounts + serviceChargeAmount) * taxRate) / 100);
+      const totalBeforeExtraDiscount = Math.max(
+        0,
+        afterPreTaxDiscounts + serviceChargeAmount + taxAmount
+      );
+      const appliedManualDiscount = Math.min(
+        totalBeforeExtraDiscount,
+        Math.max(0, manualDiscount)
+      );
+      const netTotal = Math.max(0, totalBeforeExtraDiscount - appliedManualDiscount);
       const cogsCost = Math.round(
         activeItems.reduce((sum, i) => sum + (Number(i.unitCost) || 0) * i.qty, 0)
       );
-      return { subtotal, serviceChargeAmount, taxAmount, netTotal, cogsCost };
+      return {
+        subtotal,
+        serviceChargeAmount,
+        taxAmount,
+        netTotal,
+        cogsCost,
+        appliedManualDiscount,
+      };
     },
     [settings.serviceChargeRate, settings.taxRate]
   );
@@ -1294,14 +1308,21 @@ export const CafeProvider: React.FC<{ children: React.ReactNode }> = ({ children
         ...(input.sendToKitchen ? { sentToKds: true, sentQty: it.qty } : {}),
       }));
 
-      const manualDiscount = Math.max(0, input.discountAmount || 0);
+      const rawManualDiscount = Math.max(0, input.discountAmount || 0);
       const memberDiscountAmount = Math.max(0, input.memberDiscountAmount || 0);
       const promoDiscountAmount = Math.max(0, input.promoDiscountAmount || 0);
       const pointsDiscountAmount = Math.max(0, input.pointsDiscountAmount || 0);
 
-      const { subtotal, serviceChargeAmount, taxAmount, netTotal, cogsCost } = calcTotalsFromCart(
+      const {
+        subtotal,
+        serviceChargeAmount,
+        taxAmount,
+        netTotal,
+        cogsCost,
+        appliedManualDiscount: manualDiscount,
+      } = calcTotalsFromCart(
         cleanItems,
-        manualDiscount,
+        rawManualDiscount,
         memberDiscountAmount,
         promoDiscountAmount,
         pointsDiscountAmount
@@ -2208,7 +2229,12 @@ export const CafeProvider: React.FC<{ children: React.ReactNode }> = ({ children
       const batch = writeBatch(db);
       batch.update(doc(db, 'orders', src.id), {
         items: remainingItems,
-        ...srcTotals,
+        subtotal: srcTotals.subtotal,
+        serviceChargeAmount: srcTotals.serviceChargeAmount,
+        taxAmount: srcTotals.taxAmount,
+        netTotal: srcTotals.netTotal,
+        cogsCost: srcTotals.cogsCost,
+        discountAmount: srcTotals.appliedManualDiscount,
         dueAmount: Math.max(0, srcTotals.netTotal - (src.paidAmount || 0)),
         updatedAt: serverTimestamp(),
       });
@@ -2225,7 +2251,11 @@ export const CafeProvider: React.FC<{ children: React.ReactNode }> = ({ children
           items: movedItems,
           currency: settings.baseCurrency,
           exchangeRatesSnapshot: settings.exchangeRates || DEFAULT_EXCHANGE_RATES,
-          ...newTotals,
+          subtotal: newTotals.subtotal,
+          serviceChargeAmount: newTotals.serviceChargeAmount,
+          taxAmount: newTotals.taxAmount,
+          netTotal: newTotals.netTotal,
+          cogsCost: newTotals.cogsCost,
           discountAmount: 0,
           paidAmount: 0,
           dueAmount: newTotals.netTotal,

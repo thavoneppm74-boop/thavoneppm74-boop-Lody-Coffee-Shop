@@ -668,3 +668,14 @@ export interface AuditLog {
   details: string;
   createdAt?: FirestoreTime;
 }
+
+export interface AlertJumpTarget {
+  view: AppView;
+  posOrderId?: string;
+  onlineOrderId?: string;
+  reservationId?: string;
+  kdsTicketId?: string;
+  kdsStation?: 'all' | StationType;
+  ingredientId?: string;
+}
+

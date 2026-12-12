@@ -25,6 +25,10 @@ import { BrandLogo } from './BrandLogo';
 import { HorizontalScrollStrip } from './HorizontalScrollStrip';
 import { OrderAlertCenter } from './OrderAlertCenter';
 import { ShareLinkModal } from './ShareLinkModal';
+import {
+  CustomerDisplayLauncherModal,
+  DisplayScreenPreset,
+} from './CustomerDisplayLauncherModal';
 import { LABELS, MODULE_LABELS, ROLE_LABELS, tr } from '../constants/i18n';
 
 interface Props {
@@ -106,6 +110,7 @@ export const LayoutShell: React.FC<Props> = ({ activeView, onSelectView, childre
   const [mobileOpen, setMobileOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
+  const [customerDisplayOpen, setCustomerDisplayOpen] = useState(false);
 
   const pendingOnlineCount =
     onlineOrders.filter((o) => o.branchId === activeBranchId && o.status === 'received').length +
@@ -316,21 +321,26 @@ export const LayoutShell: React.FC<Props> = ({ activeView, onSelectView, childre
                 ? MODULE_LABELS[activeView as ModuleKey]?.[language]
                 : ''}
           </div>
-          {activeView === 'pos' && (
-            <a
-              href={`/?view=customer_display&branch=${encodeURIComponent(activeBranchId)}`}
-              target="_blank"
-              rel="noopener noreferrer"
+          {(activeView === 'pos' || activeView === 'kds' || activeView === 'tables') && (
+            <button
+              type="button"
+              onClick={() => setCustomerDisplayOpen(true)}
               title={tr(
                 language,
-                'ເປີດໜ້າຈໍສະແດງລາຄາ ແລະ ບິນໃຫ້ລູກຄ້າເບິ່ງ (ຈໍທີ 2)',
-                'Open Customer Checkout Display (2nd Screen)'
+                'ຕັ້ງຄ່າ & ເປີດໜ້າຈໍແຍກ (HDMI / ສາຍ USB ຫຼື ໄຮ້ສາຍ iPad/ມືຖື)',
+                'Setup & Launch External Screen (HDMI / USB / Wireless)'
               )}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-emerald-300 bg-emerald-50 text-xs font-bold text-[#14532D] hover:bg-emerald-100 whitespace-nowrap shrink-0"
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-emerald-300 bg-emerald-50 text-xs font-bold text-[#14532D] hover:bg-emerald-100 whitespace-nowrap shrink-0 cursor-pointer"
             >
               <Monitor className="w-3.5 h-3.5 shrink-0" />
-              <span>{tr(language, 'ຈໍລູກຄ້າ', 'Customer Display')}</span>
-            </a>
+              <span>
+                {activeView === 'kds'
+                  ? tr(language, 'ຈໍຄົວ / ບາ (HDMI / USB / ໄຮ້ສາຍ)', 'KDS Screen (HDMI/USB/Wi-Fi)')
+                  : activeView === 'tables'
+                  ? tr(language, 'ຈໍໂຕະ (HDMI / USB / ໄຮ້ສາຍ)', 'Lobby Screen (HDMI/USB/Wi-Fi)')
+                  : tr(language, 'ຈໍລູກຄ້າ (HDMI / USB / ໄຮ້ສາຍ)', 'Customer Display (HDMI/USB)')}
+              </span>
+            </button>
           )}
         </div>
 
@@ -413,6 +423,17 @@ export const LayoutShell: React.FC<Props> = ({ activeView, onSelectView, childre
       </div>
 
       <ShareLinkModal open={shareOpen} onClose={() => setShareOpen(false)} />
+      <CustomerDisplayLauncherModal
+        open={customerDisplayOpen}
+        onClose={() => setCustomerDisplayOpen(false)}
+        initialPreset={
+          (activeView === 'kds'
+            ? 'kds_all'
+            : activeView === 'tables'
+            ? 'tables_display'
+            : 'customer_display') as DisplayScreenPreset
+        }
+      />
     </div>
   );
 };

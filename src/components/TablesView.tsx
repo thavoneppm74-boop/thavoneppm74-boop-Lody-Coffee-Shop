@@ -6,6 +6,7 @@ import {
   Clock,
   Edit3,
   ExternalLink,
+  Monitor,
   Pencil,
   Plus,
   Sparkles,
@@ -20,6 +21,7 @@ import { formatMoney } from '../utils/cafeMath';
 import { tr } from '../constants/i18n';
 import { DraggableModal } from './DraggableModal';
 import { ConfirmModal } from './ConfirmModal';
+import { CustomerDisplayLauncherModal } from './CustomerDisplayLauncherModal';
 import { FormattedNumberInput } from './FormattedNumberInput';
 import { ReservationEditModal } from './ReservationEditModal';
 import { syncEnFromLo } from '../utils/laoAutoFill';
@@ -74,6 +76,7 @@ export const TablesView: React.FC<Props> = ({ onOpenTableInPos }) => {
   const [resNote, setResNote] = useState('');
   const [editingRes, setEditingRes] = useState<TableReservation | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [tableScreenLauncherOpen, setTableScreenLauncherOpen] = useState(false);
 
   const canCreateTable = hasPermission('tables', 'create');
   const canEditTable = hasPermission('tables', 'edit');
@@ -250,6 +253,15 @@ export const TablesView: React.FC<Props> = ({ onOpenTableInPos }) => {
               )
             </button>
           </div>
+
+          <button
+            type="button"
+            onClick={() => setTableScreenLauncherOpen(true)}
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-emerald-300 bg-emerald-50 text-[#14532D] text-xs font-bold hover:bg-emerald-100 cursor-pointer"
+          >
+            <Monitor className="w-3.5 h-3.5" />
+            {tr(language, 'ຈໍໂຕະໜ້າຮ້ານ (HDMI / USB / ໄຮ້ສາຍ)', 'Lobby Screen (HDMI / USB / QR)')}
+          </button>
 
           {canCreateTable && (
             <>
@@ -896,6 +908,12 @@ export const TablesView: React.FC<Props> = ({ onOpenTableInPos }) => {
               )
             : ''
         }
+      />
+
+      <CustomerDisplayLauncherModal
+        open={tableScreenLauncherOpen}
+        onClose={() => setTableScreenLauncherOpen(false)}
+        initialPreset="tables_display"
       />
     </div>
   );

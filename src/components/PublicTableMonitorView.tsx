@@ -14,6 +14,11 @@ import {
 import { useCafe } from '../context/CafeContext';
 import { tr } from '../constants/i18n';
 import { BrandLogo } from './BrandLogo';
+import {
+  resolveShareOrigin,
+  useLocalLanInfo,
+  useVerifiedPublicOrigin,
+} from '../utils/shareLinks';
 
 interface Props {
   initialBranchId?: string | null;
@@ -79,11 +84,18 @@ export const PublicTableMonitorView: React.FC<Props> = ({
     [publicTableSlots, activeBranchId, todayIso]
   );
 
+  const { lanUrls } = useLocalLanInfo(true);
+  const { verifiedPublicOrigin } = useVerifiedPublicOrigin(settings, true);
+
   const storefrontUrl = useMemo(() => {
-    const origin =
-      typeof window !== 'undefined' ? window.location.origin : 'http://localhost:3000';
+    const origin = resolveShareOrigin({
+      mode: 'auto',
+      settings,
+      lanUrls,
+      verifiedPublicOrigin,
+    });
     return `${origin}/?order=1${activeBranchId ? `&branch=${encodeURIComponent(activeBranchId)}` : ''}`;
-  }, [activeBranchId]);
+  }, [activeBranchId, settings, lanUrls, verifiedPublicOrigin]);
 
   useEffect(() => {
     QRCode.toDataURL(storefrontUrl, {
@@ -169,56 +181,56 @@ export const PublicTableMonitorView: React.FC<Props> = ({
         </div>
       </header>
 
-      <main className="flex-1 max-w-[1400px] w-full mx-auto p-4 sm:p-6 grid grid-cols-1 lg:grid-cols-12 gap-5">
-        <div className="lg:col-span-9 space-y-4">
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-            <div className="p-3.5 rounded-2xl bg-emerald-50 border border-emerald-200 flex items-center justify-between">
-              <div>
-                <div className="text-[11px] font-bold text-emerald-700">
+      <main className="tables-split-12 flex-1 max-w-[1400px] w-full mx-auto p-3 sm:p-6 grid grid-cols-12 gap-3 sm:gap-5">
+        <div className="tables-col-9 col-span-9 space-y-3 sm:space-y-4 min-w-0">
+          <div className="tables-kpi-4 grid grid-cols-4 gap-2 sm:gap-3">
+            <div className="p-2.5 sm:p-3.5 rounded-2xl bg-emerald-50 border border-emerald-200 flex items-center justify-between gap-1">
+              <div className="min-w-0">
+                <div className="text-[10px] sm:text-[11px] font-bold text-emerald-700 truncate">
                   {tr(language, 'ໂຕະວ່າງພ້ອມນັ່ງ', 'Available Now')}
                 </div>
-                <div className="text-2xl font-extrabold font-mono-num text-emerald-900">
+                <div className="text-lg sm:text-2xl font-extrabold font-mono-num text-emerald-900">
                   {counts.available}
                 </div>
               </div>
-              <CheckCircle2 className="w-7 h-7 text-emerald-600" />
+              <CheckCircle2 className="w-5 h-5 sm:w-7 sm:h-7 text-emerald-600 shrink-0" />
             </div>
-            <div className="p-3.5 rounded-2xl bg-amber-50 border border-amber-200 flex items-center justify-between">
-              <div>
-                <div className="text-[11px] font-bold text-amber-800">
+            <div className="p-2.5 sm:p-3.5 rounded-2xl bg-amber-50 border border-amber-200 flex items-center justify-between gap-1">
+              <div className="min-w-0">
+                <div className="text-[10px] sm:text-[11px] font-bold text-amber-800 truncate">
                   {tr(language, 'ກຳລັງໃຊ້ບໍລິການ', 'Occupied')}
                 </div>
-                <div className="text-2xl font-extrabold font-mono-num text-amber-950">
+                <div className="text-lg sm:text-2xl font-extrabold font-mono-num text-amber-950">
                   {counts.occupied}
                 </div>
               </div>
-              <Users className="w-7 h-7 text-amber-700" />
+              <Users className="w-5 h-5 sm:w-7 sm:h-7 text-amber-700 shrink-0" />
             </div>
-            <div className="p-3.5 rounded-2xl bg-violet-50 border border-violet-200 flex items-center justify-between">
-              <div>
-                <div className="text-[11px] font-bold text-violet-700">
+            <div className="p-2.5 sm:p-3.5 rounded-2xl bg-violet-50 border border-violet-200 flex items-center justify-between gap-1">
+              <div className="min-w-0">
+                <div className="text-[10px] sm:text-[11px] font-bold text-violet-700 truncate">
                   {tr(language, 'ຈອງແລ້ວ', 'Reserved')}
                 </div>
-                <div className="text-2xl font-extrabold font-mono-num text-violet-950">
+                <div className="text-lg sm:text-2xl font-extrabold font-mono-num text-violet-950">
                   {counts.reserved}
                 </div>
               </div>
-              <CalendarCheck className="w-7 h-7 text-violet-600" />
+              <CalendarCheck className="w-5 h-5 sm:w-7 sm:h-7 text-violet-600 shrink-0" />
             </div>
-            <div className="p-3.5 rounded-2xl bg-sky-50 border border-sky-200 flex items-center justify-between">
-              <div>
-                <div className="text-[11px] font-bold text-sky-700">
+            <div className="p-2.5 sm:p-3.5 rounded-2xl bg-sky-50 border border-sky-200 flex items-center justify-between gap-1">
+              <div className="min-w-0">
+                <div className="text-[10px] sm:text-[11px] font-bold text-sky-700 truncate">
                   {tr(language, 'ກຳລັງອະນາໄມ', 'Preparing')}
                 </div>
-                <div className="text-2xl font-extrabold font-mono-num text-sky-950">
+                <div className="text-lg sm:text-2xl font-extrabold font-mono-num text-sky-950">
                   {counts.cleaning}
                 </div>
               </div>
-              <Sparkles className="w-7 h-7 text-sky-600" />
+              <Sparkles className="w-5 h-5 sm:w-7 sm:h-7 text-sky-600 shrink-0" />
             </div>
           </div>
 
-          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3">
+          <div className="tables-card-grid grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2.5 sm:gap-3">
             {branchTables.map((t) => {
               const statusMeta =
                 t.status === 'available'
@@ -248,22 +260,22 @@ export const PublicTableMonitorView: React.FC<Props> = ({
               return (
                 <div
                   key={t.id}
-                  className={`p-4 rounded-2xl border-2 transition ${statusMeta.card}`}
+                  className={`p-3 sm:p-4 rounded-2xl border-2 transition ${statusMeta.card}`}
                 >
-                  <div className="flex items-center justify-between gap-2 mb-2">
-                    <span className="text-lg font-extrabold font-mono-num text-[#1A241E]">
+                  <div className="flex items-center justify-between gap-1.5 mb-1.5 sm:mb-2">
+                    <span className="text-base sm:text-lg font-extrabold font-mono-num text-[#1A241E]">
                       {t.code}
                     </span>
-                    <span className={`px-2 py-0.5 rounded-lg text-[11px] font-bold ${statusMeta.badge}`}>
+                    <span className={`px-2 py-0.5 rounded-lg text-[10px] sm:text-[11px] font-bold ${statusMeta.badge}`}>
                       {statusMeta.label}
                     </span>
                   </div>
-                  <div className="text-sm font-bold text-[#241712] truncate">
+                  <div className="text-xs sm:text-sm font-bold text-[#241712] truncate">
                     {language === 'lo' ? t.nameLo || t.name : t.name}
                   </div>
                   <div className="text-[11px] text-[#6B756D] mt-0.5 flex items-center justify-between">
-                    <span>{language === 'lo' ? t.zoneLo || t.zone : t.zone}</span>
-                    <span className="font-mono-num font-semibold">
+                    <span className="truncate">{language === 'lo' ? t.zoneLo || t.zone : t.zone}</span>
+                    <span className="font-mono-num font-semibold shrink-0">
                       {t.seats} {tr(language, 'ບ່ອນ', 'seats')}
                     </span>
                   </div>
@@ -279,16 +291,16 @@ export const PublicTableMonitorView: React.FC<Props> = ({
           </div>
         </div>
 
-        <aside className="lg:col-span-3 space-y-4">
-          <div className="p-4 rounded-2xl bg-white border border-[#E5DFD3] shadow-sm text-center space-y-3">
-            <div className="text-sm font-extrabold text-[#1A241E]">
+        <aside className="tables-col-3 col-span-3 space-y-3 sm:space-y-4 min-w-0">
+          <div className="p-3 sm:p-4 rounded-2xl bg-white border border-[#E5DFD3] shadow-sm text-center space-y-2.5 sm:space-y-3">
+            <div className="text-xs sm:text-sm font-extrabold text-[#1A241E]">
               {tr(language, 'ສະແກນເພື່ອສັ່ງອອນລາຍ / ຈອງໂຕະ', 'Scan to Order & Reserve')}
             </div>
             {menuQrUrl && (
               <img
                 src={menuQrUrl}
                 alt="Menu QR"
-                className="w-40 h-40 mx-auto rounded-xl border border-[#E5DFD3] p-1.5 bg-white"
+                className="w-28 h-28 sm:w-40 sm:h-40 mx-auto rounded-xl border border-[#E5DFD3] p-1.5 bg-white"
               />
             )}
             <a

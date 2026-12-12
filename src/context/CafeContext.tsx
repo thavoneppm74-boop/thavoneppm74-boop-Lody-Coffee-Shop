@@ -117,10 +117,29 @@ function stripUndefinedDeep<T>(val: T): T {
   return val;
 }
 
+const LEGACY_DEFAULT_BUSINESS_TITLES = new Set([
+  'Sabaidee Lody & Café Shop',
+  'ສະບາຍດີ ໂລດີ & ຄາເຟ່',
+  'ສະບາຍດີ ໂລດີ ກາເຟ ຊອບ',
+  'SabaiBistro & Café',
+  'ສະບາຍດີ ບິສໂຕຣ & ຄາເຟ',
+  'ສະບາຍດີ ບິສໂຕຣ',
+  'Sabaidee Lody',
+  'Lody Café',
+]);
+
+function normalizeBusinessTitle(value: string | undefined): string {
+  const trimmed = (value || '').trim();
+  if (!trimmed || LEGACY_DEFAULT_BUSINESS_TITLES.has(trimmed)) {
+    return 'Lody Coffee Shop';
+  }
+  return trimmed;
+}
+
 const DEFAULT_SETTINGS: BusinessSettings = {
   id: SETTINGS_DOC_ID,
-  businessName: 'Sabaidee Lody & Café Shop',
-  businessNameLo: 'ສະບາຍດີ ໂລດີ & ຄາເຟ່',
+  businessName: 'Lody Coffee Shop',
+  businessNameLo: 'Lody Coffee Shop',
   tagline: 'Specialty Coffee, Artisan Bakery & Lao Kitchen',
   taglineLo: 'ກາເຟສົດ, ເບເກີຣີ ແລະ ອາຫານລາວຄຸນນະພາບ',
   heroSubtitle: 'Freshly brewed every morning — order at your table or online for quick pickup.',
@@ -590,6 +609,8 @@ export const CafeProvider: React.FC<{ children: React.ReactNode }> = ({ children
             setSettings({
               ...DEFAULT_SETTINGS,
               ...data,
+              businessName: normalizeBusinessTitle(data.businessName),
+              businessNameLo: normalizeBusinessTitle(data.businessNameLo),
               id: snap.id,
               exchangeRates: { ...DEFAULT_EXCHANGE_RATES, ...(data.exchangeRates || {}) },
               loyaltyConfig: {

@@ -14,7 +14,7 @@ export const BrandLogo: React.FC<{ size?: 'sm' | 'md' | 'lg'; subtitle?: string;
       ? cafe.language === 'lo'
         ? cafe.settings.businessNameLo || cafe.settings.businessName
         : cafe.settings.businessName || cafe.settings.businessNameLo
-      : 'SabaiBistro & Café');
+      : 'Lody Coffee Shop');
 
   const boxCls =
     size === 'sm' ? 'w-9 h-9 rounded-xl' : size === 'lg' ? 'w-12 h-12 rounded-2xl' : 'w-10 h-10 rounded-xl';

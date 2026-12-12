@@ -20,6 +20,10 @@ import { DashboardView } from './components/DashboardView';
 import { FinanceView } from './components/FinanceView';
 import { EmployeesView } from './components/EmployeesView';
 import { SettingsView } from './components/SettingsView';
+import {
+  isPublicShareableOrigin,
+  saveLocalPublicShareOrigin,
+} from './utils/shareLinks';
 
 interface InitialRouteConfig {
   view: AppView;
@@ -118,7 +122,15 @@ function parseInitialRoute(): InitialRouteConfig {
 }
 
 const AppContent: React.FC = () => {
-  const { authReady, userProfile, hasPermission, branches, setActiveBranchId } = useCafe();
+  const {
+    authReady,
+    userProfile,
+    hasPermission,
+    branches,
+    setActiveBranchId,
+    settings,
+    saveBusinessSettings,
+  } = useCafe();
   const [initialRoute] = useState<InitialRouteConfig>(() => parseInitialRoute());
   const [activeView, setActiveView] = useState<AppView>(initialRoute.view);
   const [wantsStaffPortal, setWantsStaffPortal] = useState(initialRoute.wantsStaffPortal);
@@ -128,6 +140,7 @@ const AppContent: React.FC = () => {
   const [posEnterSignal, setPosEnterSignal] = useState<number>(0);
   const [recipeProductId, setRecipeProductId] = useState<string | null>(null);
   const appliedUrlBranchRef = useRef(false);
+  const syncedPublicUrlRef = useRef(false);
 
   useEffect(() => {
     if (appliedUrlBranchRef.current || !initialRoute.branchId || branches.length === 0) return;
@@ -141,6 +154,27 @@ const AppContent: React.FC = () => {
   }, [initialRoute.branchId, branches, userProfile, setActiveBranchId]);
 
   useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const origin = window.location.origin.replace(/\/+$/, '');
+    if (!isPublicShareableOrigin(origin)) return;
+    saveLocalPublicShareOrigin(origin);
+    if (syncedPublicUrlRef.current || !userProfile) return;
+    const canEditSettings = userProfile.role === 'owner' || hasPermission('settings', 'edit');
+    if (!canEditSettings) return;
+    if (settings.printerConfig?.publicShareUrl === origin) {
+      syncedPublicUrlRef.current = true;
+      return;
+    }
+    syncedPublicUrlRef.current = true;
+    void saveBusinessSettings({
+      printerConfig: {
+        ...(settings.printerConfig || {}),
+        publicShareUrl: origin,
+      },
+    }).catch(() => {});
+  }, [userProfile, hasPermission, settings.printerConfig, saveBusinessSettings]);
+
+  useEffect(() => {
     const isStorefront =
       activeView === 'storefront' ||
       (!userProfile &&
@@ -149,12 +183,10 @@ const AppContent: React.FC = () => {
         activeView !== 'tables_display');
     document.title =
       activeView === 'customer_display'
-        ? 'Customer Display · Sabaidee Lody'
+        ? 'Customer Display · Lody Coffee Shop'
         : activeView === 'tables_display'
-        ? 'Live Table Availability · Sabaidee Lody'
-        : isStorefront
-        ? 'Sabaidee Lody Menu'
-        : 'Sabaidee Lody & Café Shop';
+        ? 'Live Table Availability · Lody Coffee Shop'
+        : 'Lody Coffee Shop';
     const manifestEl = document.querySelector('link[rel="manifest"]');
     if (manifestEl) {
       const targetHref = isStorefront ? '/manifest-menu.webmanifest' : '/manifest.webmanifest';
@@ -189,7 +221,7 @@ const AppContent: React.FC = () => {
   if (!authReady) {
     return (
       <div className="min-h-screen bg-[#FAF7F2] flex items-center justify-center text-sm font-semibold text-[#5C665E]">
-        ກຳລັງເຊື່ອມຕໍ່ລະບົບ Sabaidee Lody &amp; Café Shop...
+        ກຳລັງເຊື່ອມຕໍ່ລະບົບ Lody Coffee Shop...
       </div>
     );
   }

@@ -51,6 +51,10 @@ function stripUndefinedDeep<T>(val: T): T {
     return val.map((v) => stripUndefinedDeep(v)) as unknown as T;
   }
   if (val && typeof val === 'object') {
+    const proto = Object.getPrototypeOf(val);
+    if (proto !== Object.prototype && proto !== null) {
+      return val;
+    }
     const out: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(val as Record<string, unknown>)) {
       if (v !== undefined) {
@@ -62,19 +66,97 @@ function stripUndefinedDeep<T>(val: T): T {
   return val;
 }
 
+function safeNonNeg(n: unknown): number {
+  const num = typeof n === 'number' ? n : Number(n);
+  if (!Number.isFinite(num) || num < 0) return 0;
+  return Math.round(num * 1000) / 1000;
+}
+
+function safeStr(s: unknown, maxLen: number): string | undefined {
+  if (typeof s !== 'string') return undefined;
+  const trimmed = s.trim();
+  if (!trimmed) return undefined;
+  return trimmed.slice(0, maxLen);
+}
+
+let firestoreWriteInFlight = false;
+let pendingFirestoreState: (CustomerDisplayState & { updatedByUid: string }) | null = null;
+
+async function flushFirestoreDisplayQueue(): Promise<void> {
+  if (firestoreWriteInFlight) return;
+  firestoreWriteInFlight = true;
+  try {
+    while (pendingFirestoreState) {
+      const next = pendingFirestoreState;
+      pendingFirestoreState = null;
+      try {
+        const cleanFields = stripUndefinedDeep(next);
+        await setDoc(doc(db, 'customerDisplays', next.branchId), {
+          ...cleanFields,
+          updatedAt: serverTimestamp(),
+        });
+      } catch (err) {
+        console.warn(
+          '[CustomerDisplay] Firestore sync skipped:',
+          err instanceof Error ? err.message : err
+        );
+      }
+    }
+  } finally {
+    firestoreWriteInFlight = false;
+  }
+}
+
 export async function publishCustomerDisplayState(state: CustomerDisplayState): Promise<void> {
   if (!state.branchId) return;
   const sanitized = stripUndefinedDeep({
     ...state,
-    items: (state.items || []).map((it) => ({
+    branchId: state.branchId.slice(0, 64),
+    orderNumber: safeStr(state.orderNumber, 40),
+    tableLabel: safeStr(state.tableLabel, 80),
+    guestCount:
+      typeof state.guestCount === 'number'
+        ? Math.max(0, Math.min(100, Math.round(state.guestCount)))
+        : undefined,
+    memberName: safeStr(state.memberName, 120),
+    memberTier: safeStr(state.memberTier, 20),
+    promoName: safeStr(state.promoName, 120),
+    payAccountName: safeStr(state.payAccountName, 100),
+    subtotal: safeNonNeg(state.subtotal),
+    manualDiscount: safeNonNeg(state.manualDiscount),
+    memberDiscount: safeNonNeg(state.memberDiscount),
+    promoDiscount: safeNonNeg(state.promoDiscount),
+    pointsRedeemed:
+      state.pointsRedeemed !== undefined ? safeNonNeg(state.pointsRedeemed) : undefined,
+    pointsDiscount: safeNonNeg(state.pointsDiscount),
+    serviceAmt: safeNonNeg(state.serviceAmt),
+    taxAmt: safeNonNeg(state.taxAmt),
+    netTotal: safeNonNeg(state.netTotal),
+    extraTablesDueBase:
+      state.extraTablesDueBase !== undefined ? safeNonNeg(state.extraTablesDueBase) : undefined,
+    combinedNetDueBase:
+      state.combinedNetDueBase !== undefined ? safeNonNeg(state.combinedNetDueBase) : undefined,
+    dueInPayCurrency:
+      state.dueInPayCurrency !== undefined ? safeNonNeg(state.dueInPayCurrency) : undefined,
+    cashTendered:
+      state.cashTendered !== undefined ? safeNonNeg(state.cashTendered) : undefined,
+    changeAmt: state.changeAmt !== undefined ? safeNonNeg(state.changeAmt) : undefined,
+    creditDeposit:
+      state.creditDeposit !== undefined ? safeNonNeg(state.creditDeposit) : undefined,
+    paidAmountBase:
+      state.paidAmountBase !== undefined ? safeNonNeg(state.paidAmountBase) : undefined,
+    pointsEarned:
+      state.pointsEarned !== undefined ? safeNonNeg(state.pointsEarned) : undefined,
+    updatedAtMs: safeNonNeg(state.updatedAtMs || Date.now()),
+    items: (state.items || []).slice(0, 100).map((it) => ({
       lineId: it.lineId,
       productId: it.productId,
       name: it.name,
       nameLo: it.nameLo,
       station: it.station,
-      qty: it.qty,
-      unitPrice: it.unitPrice,
-      lineTotal: it.lineTotal,
+      qty: safeNonNeg(it.qty),
+      unitPrice: safeNonNeg(it.unitPrice),
+      lineTotal: safeNonNeg(it.lineTotal),
       ...(it.modifiers && it.modifiers.length > 0 ? { modifiers: it.modifiers } : {}),
       ...(it.note ? { note: it.note } : {}),
       ...(it.voided !== undefined ? { voided: it.voided } : {}),
@@ -108,16 +190,11 @@ export async function publishCustomerDisplayState(state: CustomerDisplayState): 
   }
 
   if (auth.currentUser?.uid) {
-    try {
-      const payload = stripUndefinedDeep({
-        ...sanitized,
-        updatedByUid: auth.currentUser.uid,
-        updatedAt: serverTimestamp(),
-      });
-      await setDoc(doc(db, 'customerDisplays', state.branchId), payload);
-    } catch {
-      // ignore if offline or unauthenticated
-    }
+    pendingFirestoreState = {
+      ...sanitized,
+      updatedByUid: auth.currentUser.uid,
+    };
+    void flushFirestoreDisplayQueue();
   }
 }
 

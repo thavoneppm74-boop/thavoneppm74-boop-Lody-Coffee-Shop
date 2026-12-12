@@ -9,7 +9,7 @@ APP_URL="http://localhost:${PORT}"
 
 echo ""
 echo "============================================================"
-echo "  Sabaidee Lody & Café Shop - macOS / Linux Installer & Launcher"
+echo "  Lody Coffee Shop - macOS / Linux Installer & Launcher"
 echo "============================================================"
 echo "  Folder: ${SCRIPT_DIR}"
 echo "============================================================"
@@ -54,5 +54,5 @@ npm run build
 ) &
 
 echo ""
-echo "[Sabaidee Lody & Café Shop] Launching server at ${APP_URL}..."
+echo "[Lody Coffee Shop] Launching server at ${APP_URL}..."
 exec env PORT="$PORT" node server.mjs

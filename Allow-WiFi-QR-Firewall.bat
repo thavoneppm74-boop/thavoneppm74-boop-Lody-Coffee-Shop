@@ -1,7 +1,7 @@
 @echo off
 chcp 65001 >nul
 setlocal disabledelayedexpansion
-title Sabaidee Lody ^& Café Shop - Allow Wi-Fi QR in Windows Firewall
+title Lody Coffee Shop - Allow Wi-Fi QR in Windows Firewall
 
 pushd "%~dp0"
 set "APP_DIR=%CD%"
@@ -11,7 +11,7 @@ if defined SABAIDEE_PORT (set "PORT=!SABAIDEE_PORT!") else (set "PORT=3001")
 
 echo.
 echo ============================================================
-echo   Sabaidee Lody ^& Café Shop - Open Windows Firewall for Wi-Fi QR Sharing
+echo   Lody Coffee Shop - Open Windows Firewall for Wi-Fi QR Sharing
 echo ============================================================
 echo   This will ask Windows (UAC) for Administrator permission
 echo   once so phones and tablets on the same Wi-Fi can scan the

@@ -27,6 +27,11 @@ import {
   CustomerDisplayState,
   subscribeCustomerDisplayState,
 } from '../utils/customerDisplaySync';
+import {
+  resolveShareOrigin,
+  useLocalLanInfo,
+  useVerifiedPublicOrigin,
+} from '../utils/shareLinks';
 
 const CURRENCY_LIST: CurrencyCode[] = ['LAK', 'THB', 'USD'];
 
@@ -88,10 +93,14 @@ export const CustomerDisplayView: React.FC<Props> = ({ initialBranchId, onOpenSt
     });
   }, [selectedBranchId]);
 
-  // Clear stale 'paid' thank-you banner after 15 seconds so screen returns warmly to Idle
+  // Clear stale 'paid' thank-you banner after 25s (if POS didn't already clear) and expire stale ordering/paying bills older than 2h
   const effectiveState = useMemo<CustomerDisplayState | null>(() => {
     if (!displayState) return null;
-    if (displayState.stage === 'paid' && nowMs - displayState.updatedAtMs > 15_000) {
+    const ageMs = nowMs - (displayState.updatedAtMs || 0);
+    if (displayState.stage === 'paid' && ageMs > 25_000) {
+      return null;
+    }
+    if ((displayState.stage === 'ordering' || displayState.stage === 'paying') && ageMs > 2 * 60 * 60 * 1000) {
       return null;
     }
     if (displayState.stage === 'idle' || (displayState.stage === 'ordering' && displayState.items.length === 0)) {
@@ -100,14 +109,22 @@ export const CustomerDisplayView: React.FC<Props> = ({ initialBranchId, onOpenSt
     return displayState;
   }, [displayState, nowMs]);
 
+  const { lanUrls } = useLocalLanInfo(true);
+  const { verifiedPublicOrigin } = useVerifiedPublicOrigin(settings, true);
+
   const menuUrl = useMemo(() => {
     try {
-      const origin = window.location.origin;
+      const origin = resolveShareOrigin({
+        mode: 'auto',
+        settings,
+        lanUrls,
+        verifiedPublicOrigin,
+      });
       return `${origin}/?order=1${selectedBranchId ? `&branch=${encodeURIComponent(selectedBranchId)}` : ''}`;
     } catch {
       return '/?order=1';
     }
-  }, [selectedBranchId]);
+  }, [selectedBranchId, settings, lanUrls, verifiedPublicOrigin]);
 
   useEffect(() => {
     let cancelled = false;
@@ -162,7 +179,7 @@ export const CustomerDisplayView: React.FC<Props> = ({ initialBranchId, onOpenSt
 
   const shopName =
     (language === 'lo' ? settings?.businessNameLo : settings?.businessName) ||
-    'Sabaidee Lody & Café Shop';
+    'Lody Coffee Shop';
   const tagline =
     (language === 'lo' ? settings?.taglineLo : settings?.tagline) ||
     tr(language, 'ກາເຟສົດ & ອາຫານແຊບທຸກມື້', 'Specialty Coffee & Kitchen');
@@ -274,11 +291,11 @@ export const CustomerDisplayView: React.FC<Props> = ({ initialBranchId, onOpenSt
       </header>
 
       {/* Main Content */}
-      <main className="flex-1 p-4 sm:p-6 max-w-7xl w-full mx-auto flex flex-col">
+      <main className="p-2.5 sm:p-6 max-w-7xl w-full mx-auto">
         {effectiveState?.stage === 'paid' ? (
           /* PAID THANK-YOU VIEW */
-          <div className="flex-1 flex items-center justify-center">
-            <div className="w-full max-w-2xl bg-white border-2 border-[#14532D] rounded-3xl p-8 sm:p-10 text-center space-y-6 shadow-sm">
+          <div className="py-6 sm:py-16 flex items-center justify-center">
+            <div className="w-full max-w-2xl bg-white border-2 border-[#14532D] rounded-3xl p-5 sm:p-10 text-center space-y-5 sm:space-y-6 shadow-sm">
               <div className="w-20 h-20 rounded-full bg-emerald-100 text-[#14532D] flex items-center justify-center mx-auto">
                 <CheckCircle2 className="w-11 h-11" />
               </div>
@@ -295,12 +312,12 @@ export const CustomerDisplayView: React.FC<Props> = ({ initialBranchId, onOpenSt
                 </p>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 bg-[#FAF7F2] border border-[#E5DFD3] rounded-2xl p-5">
+              <div className="cdisp-paid-2 grid grid-cols-2 gap-3 sm:gap-4 bg-[#FAF7F2] border border-[#E5DFD3] rounded-2xl p-4 sm:p-5">
                 <div>
                   <div className="text-xs font-semibold text-[#5C665E]">
                     {tr(language, 'ຍອດທີ່ຊຳລະ', 'Amount Paid')}
                   </div>
-                  <div className="font-mono-num text-2xl sm:text-3xl font-extrabold text-[#14532D] mt-1">
+                  <div className="font-mono-num text-xl sm:text-3xl font-extrabold text-[#14532D] mt-1 break-words">
                     {fmt(effectiveState.paidAmountBase ?? effectiveState.netTotal)}
                   </div>
                 </div>
@@ -339,15 +356,15 @@ export const CustomerDisplayView: React.FC<Props> = ({ initialBranchId, onOpenSt
             </div>
           </div>
         ) : effectiveState ? (
-          /* ACTIVE CHECKOUT / LIVE BILL VIEW */
-          <div className="flex-1 grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
+          /* ACTIVE CHECKOUT / LIVE BILL VIEW — side-by-side & content-hugging (grows naturally with items) */
+          <div className="cdisp-split-12 grid grid-cols-12 gap-2.5 sm:gap-5 items-start">
             {/* Left: Itemized Order List */}
-            <section className="lg:col-span-7 bg-white border border-[#E5DFD3] rounded-3xl flex flex-col overflow-hidden">
-              <div className="px-5 sm:px-6 py-4 bg-[#FAF7F2] border-b border-[#E5DFD3] flex flex-wrap items-center justify-between gap-3">
-                <div className="flex items-center gap-2.5">
-                  <Receipt className="w-5 h-5 text-[#14532D]" />
-                  <div>
-                    <h2 className="font-display text-lg font-bold text-[#1A241E]">
+            <section className="cdisp-col-7 col-span-7 bg-white border border-[#E5DFD3] rounded-2xl sm:rounded-3xl flex flex-col overflow-hidden min-w-0">
+              <div className="px-3 sm:px-6 py-3 sm:py-4 bg-[#FAF7F2] border-b border-[#E5DFD3] flex flex-wrap items-center justify-between gap-2 sm:gap-3">
+                <div className="flex items-center gap-2 min-w-0">
+                  <Receipt className="w-4 h-4 sm:w-5 sm:h-5 text-[#14532D] shrink-0" />
+                  <div className="min-w-0">
+                    <h2 className="font-display text-sm sm:text-lg font-bold text-[#1A241E] truncate">
                       {effectiveState.tableLabel ||
                         (effectiveState.orderType === 'takeaway'
                           ? tr(language, 'ຊື້ກັບບ້ານ', 'Takeaway Order')
@@ -355,7 +372,7 @@ export const CustomerDisplayView: React.FC<Props> = ({ initialBranchId, onOpenSt
                           ? tr(language, 'ຈັດສົ່ງ', 'Delivery Order')
                           : tr(language, 'ລາຍການບິນຂອງທ່ານ', 'Your Current Order'))}
                     </h2>
-                    <div className="text-xs text-[#5C665E] font-mono-num">
+                    <div className="text-[11px] sm:text-xs text-[#5C665E] font-mono-num truncate">
                       {effectiveState.orderNumber ? `${effectiveState.orderNumber} · ` : ''}
                       {effectiveState.items.reduce((s, i) => s + i.qty, 0)}{' '}
                       {tr(language, 'ລາຍການ', 'items')}
@@ -367,9 +384,9 @@ export const CustomerDisplayView: React.FC<Props> = ({ initialBranchId, onOpenSt
                 </div>
 
                 {effectiveState.memberName && (
-                  <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-50 border border-emerald-200 text-xs font-bold text-[#14532D]">
-                    <UserCheck className="w-4 h-4" />
-                    <span>{effectiveState.memberName}</span>
+                  <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-emerald-50 border border-emerald-200 text-[11px] sm:text-xs font-bold text-[#14532D] shrink-0">
+                    <UserCheck className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+                    <span className="truncate max-w-[120px] sm:max-w-none">{effectiveState.memberName}</span>
                     {effectiveState.memberTier && (
                       <span className="uppercase text-[10px] px-1.5 py-0.5 rounded bg-white border border-emerald-200">
                         {effectiveState.memberTier}
@@ -379,7 +396,7 @@ export const CustomerDisplayView: React.FC<Props> = ({ initialBranchId, onOpenSt
                 )}
               </div>
 
-              <div className="flex-1 divide-y divide-[#F0EAE0] overflow-y-auto px-5 sm:px-6 py-2 max-h-[64vh]">
+              <div className="divide-y divide-[#F0EAE0] px-3 sm:px-6 py-1.5 sm:py-2">
                 {effectiveState.items.map((item) => {
                   const modSummary =
                     item.modifiers && item.modifiers.length > 0
@@ -388,23 +405,23 @@ export const CustomerDisplayView: React.FC<Props> = ({ initialBranchId, onOpenSt
                   return (
                     <div
                       key={item.lineId}
-                      className="py-3.5 flex items-start justify-between gap-4"
+                      className="py-2.5 sm:py-3.5 flex items-start justify-between gap-2 sm:gap-4"
                     >
                       <div className="min-w-0 flex-1">
-                        <div className="text-base sm:text-lg font-bold text-[#1A241E]">
-                          <span className="font-mono-num text-[#B45309] mr-2">{item.qty}×</span>
+                        <div className="text-xs sm:text-base lg:text-lg font-bold text-[#1A241E] leading-snug">
+                          <span className="font-mono-num text-[#B45309] mr-1.5 sm:mr-2">{item.qty}×</span>
                           {language === 'lo' ? item.nameLo : item.name}
                         </div>
                         {modSummary && (
-                          <div className="text-xs sm:text-sm font-medium text-[#14532D] mt-0.5">
+                          <div className="text-[11px] sm:text-sm font-medium text-[#14532D] mt-0.5">
                             {modSummary}
                           </div>
                         )}
                         {item.note && !(item.note === modSummary) && (
-                          <div className="text-xs text-[#5C665E] mt-0.5">{item.note}</div>
+                          <div className="text-[11px] sm:text-xs text-[#5C665E] mt-0.5">{item.note}</div>
                         )}
                       </div>
-                      <div className="font-mono-num text-base sm:text-lg font-bold text-[#1A241E] shrink-0">
+                      <div className="font-mono-num text-xs sm:text-base lg:text-lg font-bold text-[#1A241E] shrink-0">
                         {fmt(item.lineTotal)}
                       </div>
                     </div>
@@ -414,49 +431,51 @@ export const CustomerDisplayView: React.FC<Props> = ({ initialBranchId, onOpenSt
             </section>
 
             {/* Right: Totals & Live Payment Instructions */}
-            <aside className="lg:col-span-5 flex flex-col gap-4">
-              <div className="bg-white border border-[#E5DFD3] rounded-3xl p-5 sm:p-6 space-y-4">
-                <div className="space-y-2.5 text-sm sm:text-base">
-                  <div className="flex items-center justify-between text-[#5C665E]">
-                    <span>{tr(language, 'ລວມເງິນສິນຄ້າ', 'Subtotal')}</span>
-                    <span className="font-mono-num font-bold text-[#1A241E]">
+            <aside className="cdisp-col-5 col-span-5 flex flex-col gap-3 sm:gap-4 min-w-0">
+              <div className="bg-white border border-[#E5DFD3] rounded-2xl sm:rounded-3xl p-3 sm:p-6 space-y-3 sm:space-y-4">
+                <div className="space-y-1.5 sm:space-y-2.5 text-xs sm:text-sm lg:text-base">
+                  <div className="flex items-center justify-between gap-2 text-[#5C665E]">
+                    <span className="truncate">{tr(language, 'ລວມເງິນສິນຄ້າ', 'Subtotal')}</span>
+                    <span className="font-mono-num font-bold text-[#1A241E] shrink-0">
                       {fmt(effectiveState.subtotal)}
                     </span>
                   </div>
 
                   {totalDiscount > 0 && (
-                    <div className="flex items-center justify-between text-emerald-700 font-semibold">
-                      <span className="inline-flex items-center gap-1.5">
-                        <Tag className="w-4 h-4" />
-                        {tr(language, 'ສ່ວນຫຼຸດ', 'Discounts')}
-                        {effectiveState.promoName ? ` (${effectiveState.promoName})` : ''}
+                    <div className="flex items-center justify-between gap-2 text-emerald-700 font-semibold">
+                      <span className="inline-flex items-center gap-1 min-w-0 truncate">
+                        <Tag className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
+                        <span className="truncate">
+                          {tr(language, 'ສ່ວນຫຼຸດ', 'Discounts')}
+                          {effectiveState.promoName ? ` (${effectiveState.promoName})` : ''}
+                        </span>
                       </span>
-                      <span className="font-mono-num">-{fmt(totalDiscount)}</span>
+                      <span className="font-mono-num shrink-0">-{fmt(totalDiscount)}</span>
                     </div>
                   )}
 
                   {effectiveState.serviceAmt > 0 && (
-                    <div className="flex items-center justify-between text-[#5C665E]">
-                      <span>{tr(language, 'ຄ່າບໍລິການ', 'Service Charge')}</span>
-                      <span className="font-mono-num font-semibold">
+                    <div className="flex items-center justify-between gap-2 text-[#5C665E]">
+                      <span className="truncate">{tr(language, 'ຄ່າບໍລິການ', 'Service Charge')}</span>
+                      <span className="font-mono-num font-semibold shrink-0">
                         {fmt(effectiveState.serviceAmt)}
                       </span>
                     </div>
                   )}
 
                   {effectiveState.taxAmt > 0 && (
-                    <div className="flex items-center justify-between text-[#5C665E]">
-                      <span>{tr(language, 'ອາກອນມູນຄ່າເພີ່ມ (VAT)', 'VAT / Tax')}</span>
-                      <span className="font-mono-num font-semibold">
+                    <div className="flex items-center justify-between gap-2 text-[#5C665E]">
+                      <span className="truncate">{tr(language, 'ອາກອນມູນຄ່າເພີ່ມ (VAT)', 'VAT / Tax')}</span>
+                      <span className="font-mono-num font-semibold shrink-0">
                         {fmt(effectiveState.taxAmt)}
                       </span>
                     </div>
                   )}
 
                   {(effectiveState.extraTablesDueBase || 0) > 0 && (
-                    <div className="flex items-center justify-between text-[#B45309] font-semibold">
-                      <span>{tr(language, 'ບວກຍອດໂຕະອື່ນ', 'Combined Tables')}</span>
-                      <span className="font-mono-num">
+                    <div className="flex items-center justify-between gap-2 text-[#B45309] font-semibold">
+                      <span className="truncate">{tr(language, 'ບວກຍອດໂຕະອື່ນ', 'Combined Tables')}</span>
+                      <span className="font-mono-num shrink-0">
                         +{fmt(effectiveState.extraTablesDueBase || 0)}
                       </span>
                     </div>
@@ -464,11 +483,11 @@ export const CustomerDisplayView: React.FC<Props> = ({ initialBranchId, onOpenSt
                 </div>
 
                 {/* Big Total Box */}
-                <div className="bg-[#14532D] text-white rounded-2xl p-5 space-y-2">
-                  <div className="text-xs sm:text-sm font-semibold text-emerald-100">
+                <div className="bg-[#14532D] text-white rounded-xl sm:rounded-2xl p-3.5 sm:p-5 space-y-1.5 sm:space-y-2">
+                  <div className="text-[11px] sm:text-sm font-semibold text-emerald-100">
                     {tr(language, 'ຍອດຕ້ອງຊຳລະທັງໝົດ', 'Total Due')}
                   </div>
-                  <div className="font-mono-num text-4xl sm:text-5xl font-extrabold tracking-tight">
+                  <div className="font-mono-num text-2xl sm:text-4xl lg:text-5xl font-extrabold tracking-tight break-words">
                     {fmt(effectiveState.combinedNetDueBase ?? effectiveState.netTotal)}
                   </div>
                   <div className="flex flex-wrap gap-3 pt-1 text-xs sm:text-sm font-mono-num text-emerald-100/90">
@@ -483,7 +502,7 @@ export const CustomerDisplayView: React.FC<Props> = ({ initialBranchId, onOpenSt
 
               {/* Active Payment Method Card (when cashier opens checkout) */}
               {effectiveState.stage === 'paying' && (
-                <div className="bg-amber-50 border-2 border-[#B45309] rounded-3xl p-5 sm:p-6 space-y-3 flex-1 flex flex-col justify-center">
+                <div className="bg-amber-50 border-2 border-[#B45309] rounded-2xl sm:rounded-3xl p-4 sm:p-6 space-y-3 flex flex-col justify-center">
                   <div className="flex items-center justify-between gap-2">
                     <span className="inline-flex items-center gap-2 text-base font-extrabold text-[#92400E]">
                       {effectiveState.payMethod === 'cash' ? (
@@ -559,11 +578,11 @@ export const CustomerDisplayView: React.FC<Props> = ({ initialBranchId, onOpenSt
             </aside>
           </div>
         ) : (
-          /* IDLE WELCOME + PROMOTIONS + MENU QR VIEW */
-          <div className="flex-1 grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
-            <section className="lg:col-span-7 bg-white border border-[#E5DFD3] rounded-3xl p-6 sm:p-8 flex flex-col justify-between gap-6">
-              <div className="space-y-3">
-                <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-xl bg-emerald-50 border border-emerald-200 text-xs font-bold text-[#14532D]">
+          /* IDLE WELCOME + PROMOTIONS + MENU QR VIEW — side-by-side desktop alignment */
+          <div className="cdisp-split-12 grid grid-cols-12 gap-2.5 sm:gap-5 items-start sm:items-stretch">
+            <section className="cdisp-col-7 col-span-7 bg-white border border-[#E5DFD3] rounded-2xl sm:rounded-3xl p-4 sm:p-8 flex flex-col justify-between gap-4 sm:gap-6 min-w-0">
+              <div className="space-y-2 sm:space-y-3">
+                <span className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1 rounded-xl bg-emerald-50 border border-emerald-200 text-[11px] sm:text-xs font-bold text-[#14532D]">
                   <UtensilsCrossed className="w-3.5 h-3.5" />
                   {currentBranch
                     ? language === 'lo'
@@ -571,10 +590,10 @@ export const CustomerDisplayView: React.FC<Props> = ({ initialBranchId, onOpenSt
                       : currentBranch.name
                     : shopName}
                 </span>
-                <h2 className="font-display text-3xl sm:text-5xl font-extrabold text-[#14532D] leading-tight">
+                <h2 className="font-display text-xl sm:text-4xl lg:text-5xl font-extrabold text-[#14532D] leading-tight">
                   {tr(language, 'ສະບາຍດີ · ຍິນດີຕ້ອນຮັບ', 'Sabaidee · Welcome!')}
                 </h2>
-                <p className="text-base sm:text-lg text-[#4B554E] max-w-xl">
+                <p className="text-xs sm:text-base lg:text-lg text-[#4B554E] max-w-xl">
                   {tr(
                     language,
                     'ກະລຸນາສັ່ງລາຍການອາຫານ ແລະ ເຄື່ອງດື່ມທີ່ເຄົາເຕີ້ ຫຼື ສະແກນ QR ເພື່ອເບິ່ງເມນູອອນລາຍ.',
@@ -584,25 +603,25 @@ export const CustomerDisplayView: React.FC<Props> = ({ initialBranchId, onOpenSt
               </div>
 
               {activePromos.length > 0 && (
-                <div className="space-y-3">
+                <div className="space-y-2 sm:space-y-3">
                   <div className="text-xs font-bold text-[#B45309] inline-flex items-center gap-1.5">
                     <Sparkles className="w-4 h-4" />
                     {tr(language, 'ໂປຣໂມຊັນມື້ນີ້', 'Today’s Specials')}
                   </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="cdisp-paid-2 grid grid-cols-2 gap-2 sm:gap-3">
                     {activePromos.map((p) => (
                       <div
                         key={p.id}
-                        className="p-4 rounded-2xl bg-[#FAF7F2] border border-[#E5DFD3] space-y-1"
+                        className="p-2.5 sm:p-4 rounded-xl sm:rounded-2xl bg-[#FAF7F2] border border-[#E5DFD3] space-y-1"
                       >
-                        <div className="font-bold text-sm text-[#14532D]">
+                        <div className="font-bold text-xs sm:text-sm text-[#14532D]">
                           {language === 'lo' ? p.nameLo : p.name}
                         </div>
                         {p.description && (
-                          <div className="text-xs text-[#5C665E] line-clamp-2">{p.description}</div>
+                          <div className="text-[11px] sm:text-xs text-[#5C665E] line-clamp-2">{p.description}</div>
                         )}
                         {p.code && (
-                          <div className="inline-block mt-1 px-2 py-0.5 rounded bg-amber-100 text-[#92400E] font-mono-num text-[11px] font-bold">
+                          <div className="inline-block mt-1 px-2 py-0.5 rounded bg-amber-100 text-[#92400E] font-mono-num text-[10px] sm:text-[11px] font-bold">
                             {p.code}
                           </div>
                         )}
@@ -613,26 +632,26 @@ export const CustomerDisplayView: React.FC<Props> = ({ initialBranchId, onOpenSt
               )}
 
               {currentBranch?.openHours && (
-                <div className="text-xs sm:text-sm text-[#5C665E] border-t border-[#F0EAE0] pt-3">
+                <div className="text-[11px] sm:text-sm text-[#5C665E] border-t border-[#F0EAE0] pt-2.5 sm:pt-3">
                   {tr(language, 'ເວລາເປີດບໍລິການ:', 'Open Hours:')} {currentBranch.openHours}
                   {currentBranch.address ? ` · ${currentBranch.address}` : ''}
                 </div>
               )}
             </section>
 
-            <aside className="lg:col-span-5 bg-white border border-[#E5DFD3] rounded-3xl p-6 sm:p-8 flex flex-col items-center justify-center text-center gap-4">
-              <div className="inline-flex items-center gap-1.5 text-sm font-bold text-[#14532D]">
-                <QrCode className="w-4 h-4" />
-                {tr(language, 'ສະແກນເພື່ອເບິ່ງເມນູ & ສັ່ງອອນລາຍ', 'Scan for Online Menu')}
+            <aside className="cdisp-col-5 col-span-5 bg-white border border-[#E5DFD3] rounded-2xl sm:rounded-3xl p-4 sm:p-8 flex flex-col items-center justify-center text-center gap-3 sm:gap-4 min-w-0">
+              <div className="inline-flex items-center gap-1.5 text-xs sm:text-sm font-bold text-[#14532D]">
+                <QrCode className="w-4 h-4 shrink-0" />
+                <span>{tr(language, 'ສະແກນເພື່ອເບິ່ງເມນູ & ສັ່ງອອນລາຍ', 'Scan for Online Menu')}</span>
               </div>
               {menuQrDataUrl ? (
                 <img
                   src={menuQrDataUrl}
                   alt="Online Menu QR Code"
-                  className="w-56 h-56 sm:w-64 sm:h-64 rounded-2xl border-2 border-[#E5DFD3] p-2 bg-white"
+                  className="w-32 h-32 sm:w-56 sm:h-56 lg:w-64 lg:h-64 rounded-xl sm:rounded-2xl border-2 border-[#E5DFD3] p-1.5 sm:p-2 bg-white"
                 />
               ) : (
-                <div className="w-56 h-56 rounded-2xl border border-[#E5DFD3] bg-[#FAF7F2] flex items-center justify-center text-xs text-[#5C665E]">
+                <div className="w-32 h-32 sm:w-56 sm:h-56 rounded-2xl border border-[#E5DFD3] bg-[#FAF7F2] flex items-center justify-center text-xs text-[#5C665E]">
                   QR...
                 </div>
               )}

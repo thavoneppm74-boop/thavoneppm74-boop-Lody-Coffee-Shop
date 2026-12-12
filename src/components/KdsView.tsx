@@ -13,7 +13,9 @@ import {
   Hand,
   Maximize2,
   Minimize2,
+  Monitor,
   Phone,
+  QrCode,
   Tv,
   User,
   UtensilsCrossed,
@@ -25,6 +27,11 @@ import { KitchenTicket, StationType } from '../types/cafe';
 import { STATION_LABELS, tr } from '../constants/i18n';
 import { formatTimeHHMM, timestampToMs } from '../utils/csvHelper';
 import { playNewOrderChime, unlockAudioContext } from '../utils/soundAlerts';
+import { resolveLocalScreenBaseOrigin, useVerifiedPublicOrigin } from '../utils/shareLinks';
+import {
+  CustomerDisplayLauncherModal,
+  DisplayScreenPreset,
+} from './CustomerDisplayLauncherModal';
 import { DraggableModal } from './DraggableModal';
 import { HorizontalScrollStrip } from './HorizontalScrollStrip';
 
@@ -107,9 +114,11 @@ export const KdsView: React.FC<Props> = ({
   const [soundEnabled, setSoundEnabled] = useState<boolean>(true);
   const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
   const [guideProductId, setGuideProductId] = useState<string | null>(null);
+  const [launcherOpen, setLauncherOpen] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const seenPendingIdsRef = useRef<Set<string> | null>(null);
+  const { verifiedPublicOrigin } = useVerifiedPublicOrigin(settings, !kioskMode);
 
   useEffect(() => {
     setStationFilter(initialStation);
@@ -305,14 +314,90 @@ export const KdsView: React.FC<Props> = ({
 
   const shopName =
     (language === 'lo' ? settings?.businessNameLo : settings?.businessName) ||
-    'Sabaidee Lody & Café Shop';
+    'Lody Coffee Shop';
   const currentBranch = activeBranches.find((b) => b.id === activeBranchId) || activeBranches[0];
   const clockStr = new Date(nowMs).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 
-  const stationUrl = (st: 'all' | StationType, tvOnly = false) =>
-    `/?view=kds&kiosk=1&station=${st}${tvOnly ? '&displayOnly=1' : ''}${
+  const stationUrl = (st: 'all' | StationType, tvOnly = false) => {
+    const base = resolveLocalScreenBaseOrigin(settings, verifiedPublicOrigin);
+    return `${base}/?view=kds&kiosk=1&station=${st}${tvOnly ? '&displayOnly=1' : ''}${
       activeBranchId ? `&branch=${encodeURIComponent(activeBranchId)}` : ''
     }`;
+  };
+
+  const launchStationWindow = async (st: 'all' | StationType, tvOnly = false) => {
+    const url = stationUrl(st, tvOnly);
+    const screenEx = window.screen as Screen & {
+      availLeft?: number;
+      availTop?: number;
+      isExtended?: boolean;
+    };
+    let left = Math.max(0, (screenEx.availLeft || 0) + (screenEx.availWidth || 1280));
+    let top = screenEx.availTop || 0;
+    let width = Math.max(1024, screenEx.availWidth || 1280);
+    let height = Math.max(720, screenEx.availHeight || 720);
+    let foundSecond = false;
+
+    try {
+      const winWithScreens = window as unknown as {
+        getScreenDetails?: () => Promise<{
+          screens?: Array<{
+            availLeft: number;
+            availTop: number;
+            availWidth: number;
+            availHeight: number;
+            isPrimary?: boolean;
+          }>;
+        }>;
+      };
+      if (typeof winWithScreens.getScreenDetails === 'function') {
+        const details = await winWithScreens.getScreenDetails();
+        const screens = Array.isArray(details?.screens) ? details.screens : [];
+        const secondary = screens.find((s) => !s.isPrimary) || screens[1];
+        if (secondary) {
+          foundSecond = true;
+          left = secondary.availLeft;
+          top = secondary.availTop;
+          width = secondary.availWidth;
+          height = secondary.availHeight;
+        }
+      }
+    } catch {
+      // Optional multi-screen permission
+    }
+
+    if (!foundSecond && !screenEx.isExtended) {
+      left = Math.max(40, (screenEx.availLeft || 0) + 60);
+      top = Math.max(40, (screenEx.availTop || 0) + 40);
+      width = Math.min(1280, screenEx.availWidth || 1200);
+      height = Math.min(800, screenEx.availHeight || 760);
+    }
+
+    const features = [
+      'popup=yes',
+      'menubar=no',
+      'toolbar=no',
+      'location=no',
+      'status=no',
+      'resizable=yes',
+      'scrollbars=yes',
+      `left=${Math.round(left)}`,
+      `top=${Math.round(top)}`,
+      `width=${Math.round(width)}`,
+      `height=${Math.round(height)}`,
+    ].join(',');
+
+    const win = window.open(url, `lody_kds_${st}${tvOnly ? '_tv' : ''}`, features);
+    if (win) {
+      try {
+        win.moveTo(Math.round(left), Math.round(top));
+        win.resizeTo(Math.round(width), Math.round(height));
+        win.focus();
+      } catch {
+        // Ignore cross-origin moveTo restrictions
+      }
+    }
+  };
 
   return (
     <div
@@ -467,20 +552,28 @@ export const KdsView: React.FC<Props> = ({
                   {tr(language, 'ເປີດເຕັມຈໍ Kiosk', 'Fullscreen Kiosk')}
                 </button>
 
-                <a
-                  href={stationUrl(stationFilter, displayOnly)}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-[#E5DFD3] bg-white text-xs font-bold text-[#14532D] hover:bg-[#FAF7F2]"
+                <button
+                  type="button"
+                  onClick={() => void launchStationWindow(stationFilter, displayOnly)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-[#E5DFD3] bg-white text-xs font-bold text-[#14532D] hover:bg-[#FAF7F2] cursor-pointer"
                   title={tr(
                     language,
-                    'ເປີດໜ້າຕ່າງໃໝ່ສະເພາະສະເຕຊັນທີ່ເລືອກ ເພື່ອຍ້າຍໄປຈໍຄົວ / ບາ / ຂອງຫວານ',
-                    'Open current station in dedicated window for kitchen/bar/dessert screen'
+                    'ເປີດໜ້າຕ່າງໃໝ່ສະເພາະສະເຕຊັນທີ່ເລືອກ ເພື່ອຍ້າຍໄປຈໍຄົວ / ບາ / ຂອງຫວານ (HDMI / USB)',
+                    'Open current station in dedicated window for kitchen/bar/dessert screen (HDMI / USB)'
                   )}
                 >
                   <ExternalLink className="w-3.5 h-3.5" />
-                  {tr(language, 'ແຍກໜ້າຈໍສະເຕຊັນ', 'Pop Out Screen')}
-                </a>
+                  {tr(language, 'ແຍກໜ້າຈໍ (HDMI / USB)', 'Pop Out Screen')}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setLauncherOpen(true)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-emerald-300 bg-emerald-50 text-xs font-bold text-[#14532D] hover:bg-emerald-100 cursor-pointer"
+                >
+                  <QrCode className="w-3.5 h-3.5" />
+                  {tr(language, 'ຕັ້ງຄ່າຈໍ HDMI / USB / ໄຮ້ສາຍ', 'Screen & QR Setup')}
+                </button>
               </div>
 
               <label className="inline-flex items-center gap-2 text-xs font-semibold text-[#5C665E] cursor-pointer select-none">
@@ -495,30 +588,29 @@ export const KdsView: React.FC<Props> = ({
             </div>
 
             <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-[#F0EAE0] text-xs">
-              <span className="font-bold text-[#5C665E]">
-                {tr(language, 'ເປີດຈໍແຍກສະເພາະຈຸດ (ເຕັມຈໍ):', 'Dedicated Station Windows:')}
+              <span className="font-bold text-[#5C665E] inline-flex items-center gap-1">
+                <Monitor className="w-3.5 h-3.5 text-[#14532D]" />
+                {tr(language, 'ເປີດຈໍແຍກສະເພາະຈຸດ (HDMI / USB / ຈໍ 2):', 'Dedicated Station Windows (HDMI / USB):')}
               </span>
               {(['kitchen', 'bar', 'dessert'] as const).map((st) => (
-                <a
+                <button
                   key={st}
-                  href={stationUrl(st, false)}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#FAF7F2] border border-[#E5DFD3] font-bold text-[#14532D] hover:bg-emerald-50"
+                  type="button"
+                  onClick={() => void launchStationWindow(st, false)}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#FAF7F2] border border-[#E5DFD3] font-bold text-[#14532D] hover:bg-emerald-50 cursor-pointer"
                 >
                   <ExternalLink className="w-3 h-3" />
                   {STATION_LABELS[st][language]} ({tr(language, 'ສຳຜັດ', 'Touch')})
-                </a>
+                </button>
               ))}
-              <a
-                href={stationUrl(stationFilter, true)}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-sky-50 border border-sky-200 font-bold text-sky-800 hover:bg-sky-100"
+              <button
+                type="button"
+                onClick={() => void launchStationWindow(stationFilter, true)}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-sky-50 border border-sky-200 font-bold text-sky-800 hover:bg-sky-100 cursor-pointer"
               >
                 <Tv className="w-3 h-3" />
                 {tr(language, 'ຈໍ TV ສະແດງຊື່ໆ (ບໍ່ສຳຜັດ)', 'TV Display-Only Window')}
-              </a>
+              </button>
             </div>
           </div>
         )}
@@ -942,6 +1034,21 @@ export const KdsView: React.FC<Props> = ({
           </p>
         )}
       </DraggableModal>
+
+      <CustomerDisplayLauncherModal
+        open={launcherOpen}
+        onClose={() => setLauncherOpen(false)}
+        initialPreset={
+          (stationFilter === 'kitchen'
+            ? 'kds_kitchen'
+            : stationFilter === 'bar'
+            ? 'kds_bar'
+            : stationFilter === 'dessert'
+            ? 'kds_dessert'
+            : 'kds_all') as DisplayScreenPreset
+        }
+        initialDisplayOnly={displayOnly}
+      />
     </div>
   );
 };

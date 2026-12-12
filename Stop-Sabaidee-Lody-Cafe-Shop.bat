@@ -1,7 +1,7 @@
 @echo off
 chcp 65001 >nul
 setlocal disabledelayedexpansion
-title Sabaidee Lody ^& Café Shop - Stop Server
+title Lody Coffee Shop - Stop Server
 
 pushd "%~dp0"
 setlocal enabledelayedexpansion
@@ -25,7 +25,7 @@ if not errorlevel 1 (
         if defined SERVER_PID taskkill /PID !SERVER_PID! /F >nul 2>nul
         del /f /q ".sabaidee-lody-cafe.pid" >nul 2>nul
     )
-    echo [Sabaidee Lody ^& Café Shop] Stop attempted.
+    echo [Lody Coffee Shop] Stop attempted.
 )
 echo   (To start again later, double-click Start-Sabaidee-Lody-Cafe-Shop-Local.bat)
 echo.

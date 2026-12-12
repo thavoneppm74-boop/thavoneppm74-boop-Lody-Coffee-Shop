@@ -114,8 +114,8 @@ export const InstallAppButton: React.FC<Props> = ({
         storageKey="pwa_install_guide"
         title={tr(
           language,
-          'ຕິດຕັ້ງໄອຄອນ Sabaidee Lody ລົງໜ້າຈໍມືຖື',
-          'Add Sabaidee Lody to Home Screen'
+          'ຕິດຕັ້ງໄອຄອນ Lody Coffee Shop ລົງໜ້າຈໍມືຖື',
+          'Add Lody Coffee Shop to Home Screen'
         )}
         maxWidthClass="max-w-sm"
       >
@@ -123,12 +123,12 @@ export const InstallAppButton: React.FC<Props> = ({
           <div className="flex items-center gap-3 p-3 rounded-xl bg-emerald-50/70 border border-emerald-200">
             <img
               src="/icon-192.png"
-              alt="Sabaidee Lody & Café Shop"
+              alt="Lody Coffee Shop"
               className="w-12 h-12 rounded-xl border border-emerald-200 bg-white shrink-0 object-cover"
             />
             <div className="min-w-0">
               <div className="font-bold text-sm text-[#14532D] truncate">
-                Sabaidee Lody Menu
+                Lody Coffee Shop
               </div>
               <div className="text-[11px] text-[#4B554E]">
                 {tr(

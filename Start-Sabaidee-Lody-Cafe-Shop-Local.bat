@@ -1,7 +1,7 @@
 @echo off
 chcp 65001 >nul
 setlocal disabledelayedexpansion
-title Sabaidee Lody ^& Café Shop - Launcher
+title Lody Coffee Shop - Launcher
 
 pushd "%~dp0"
 setlocal enabledelayedexpansion
@@ -27,10 +27,10 @@ if errorlevel 1 (
 
 :: Install dependencies if missing
 if not exist "node_modules" (
-    echo [Sabaidee Lody ^& Café Shop] node_modules not found. Installing dependencies...
+    echo [Lody Coffee Shop] node_modules not found. Installing dependencies...
     call npm install --no-audit --no-fund
     if errorlevel 1 (
-        echo [Sabaidee Lody ^& Café Shop] Retrying with --legacy-peer-deps...
+        echo [Lody Coffee Shop] Retrying with --legacy-peer-deps...
         call npm install --legacy-peer-deps --no-audit --no-fund
     )
     if errorlevel 1 (
@@ -53,12 +53,12 @@ if not exist "dist\index.html" (
 if "!NEED_BUILD!"=="1" (
     node "server.mjs" --stop --port=!PORT! >nul 2>nul
     if exist "dist" rmdir /s /q "dist"
-    echo [Sabaidee Lody ^& Café Shop] Building latest version...
+    echo [Lody Coffee Shop] Building latest version...
     if exist "node_modules\vite\bin\vite.js" (
         node "node_modules\vite\bin\vite.js" build
         if errorlevel 1 (
             if exist "node_modules\esbuild\install.js" (
-                echo [Sabaidee Lody ^& Café Shop] Finalizing esbuild binary and retrying build...
+                echo [Lody Coffee Shop] Finalizing esbuild binary and retrying build...
                 node "node_modules\esbuild\install.js"
                 node "node_modules\vite\bin\vite.js" build
             )
@@ -83,12 +83,12 @@ if errorlevel 1 (
     exit /b 1
 )
 
-:: Open browser (server stays alive in background even after this window closes so Refresh F5 always works!)
-start "" "!APP_URL!"
+:: Open standalone desktop app window (no address/search bar, dedicated taskbar icon)
+node "server.mjs" --launch --port=!PORT!
 
 echo.
 echo ============================================================
-echo   Sabaidee Lody ^& Café Shop is RUNNING in the background!
+echo   Lody Coffee Shop is RUNNING in the background!
 echo ============================================================
 echo   Local:    !APP_URL!
 for /f "delims=" %%i in ('node -e "const os=require('os');for(const e of Object.values(os.networkInterfaces())){for(const x of e||[]){if(x.family==='IPv4'&&!x.internal)console.log(x.address);}}"') do (

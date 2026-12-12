@@ -1,8 +1,8 @@
 {
   "id": "sabaidee-lody-cafe-shop",
-  "name": "Sabaidee Lody & Café Shop",
-  "short_name": "Lody Café",
-  "description": "Sabaidee Lody & Café Shop — POS & Ordering",
+  "name": "Lody Coffee Shop",
+  "short_name": "Lody Coffee Shop",
+  "description": "Lody Coffee Shop — POS & Ordering",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",

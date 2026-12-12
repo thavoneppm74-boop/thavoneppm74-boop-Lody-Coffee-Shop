@@ -1,7 +1,7 @@
 @echo off
 chcp 65001 >nul
 setlocal disabledelayedexpansion
-title Sabaidee Lody ^& Café Shop - Automated Installer
+title Lody Coffee Shop - Automated Installer
 
 pushd "%~dp0"
 set "APP_DIR=%CD%"
@@ -11,7 +11,7 @@ if defined SABAIDEE_PORT (set "PORT=!SABAIDEE_PORT!") else (set "PORT=3001")
 
 echo.
 echo ============================================================
-echo   Sabaidee Lody ^& Café Shop - 1-Click Local Installer
+echo   Lody Coffee Shop - 1-Click Local Installer
 echo ============================================================
 echo   Folder: !APP_DIR!
 echo ============================================================
@@ -125,7 +125,7 @@ if errorlevel 1 (
 
 :: 4. Clean stale dist and build production bundle (call vite.js directly via Node to bypass Windows .bin\vite.cmd & bug)
 echo.
-echo [4/5] Building Sabaidee Lody ^& Café Shop app (Firebase: lody-coffee-shop-ltd)...
+echo [4/5] Building Lody Coffee Shop app (Firebase: lody-coffee-shop-ltd)...
 if exist "dist" rmdir /s /q "dist"
 if exist "node_modules\vite\bin\vite.js" (
     node "node_modules\vite\bin\vite.js" build
@@ -166,8 +166,8 @@ if errorlevel 1 (
         echo [WARN] Falling back to Desktop URL shortcut...
         set "FB_DESK=%USERPROFILE%\Desktop"
         if not exist "!FB_DESK!" if exist "%USERPROFILE%\OneDrive\Desktop" set "FB_DESK=%USERPROFILE%\OneDrive\Desktop"
-        > "!FB_DESK!\Sabaidee Lody & Café Shop.url" echo [InternetShortcut]
-        >> "!FB_DESK!\Sabaidee Lody & Café Shop.url" echo URL=http://localhost:!PORT!
+        > "!FB_DESK!\Lody Coffee Shop.url" echo [InternetShortcut]
+        >> "!FB_DESK!\Lody Coffee Shop.url" echo URL=http://localhost:!PORT!
     )
 )
 
@@ -175,14 +175,14 @@ echo.
 echo ============================================================
 echo   Installation Complete!
 echo   - App URL     : http://localhost:!PORT!
-echo   - Icon Name   : Sabaidee Lody ^& Café Shop
+echo   - Icon Name   : Lody Coffee Shop
 echo   - Start/Stop  : Start-Sabaidee-Lody-Cafe-Shop-Local.bat / Stop-Sabaidee-Lody-Cafe-Shop.bat
 echo   - Wi-Fi QR Fix: Allow-WiFi-QR-Firewall.bat (if phone cannot connect)
 echo ============================================================
 echo.
 
 if "!OPT_LAUNCH!"=="0" (
-    echo Done! Double-click "Sabaidee Lody & Café Shop" or Start-Sabaidee-Lody-Cafe-Shop-Local.bat when ready.
+    echo Done! Double-click "Lody Coffee Shop" or Start-Sabaidee-Lody-Cafe-Shop-Local.bat when ready.
     pause
     popd
     exit /b 0

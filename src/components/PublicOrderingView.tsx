@@ -19,6 +19,7 @@ import {
   Plus,
   QrCode,
   Receipt,
+  Share2,
   ShoppingBag,
   SlidersHorizontal,
   Ticket,
@@ -49,6 +50,11 @@ import {
   recordLocalReservationPing,
   unlockAudioContext,
 } from '../utils/soundAlerts';
+import {
+  resolveShareOrigin,
+  useLocalLanInfo,
+  useVerifiedPublicOrigin,
+} from '../utils/shareLinks';
 
 interface Props {
   onOpenStaffPortal: () => void;
@@ -391,24 +397,23 @@ export const PublicOrderingView: React.FC<Props> = ({ onOpenStaffPortal }) => {
 
   const effectiveBranchId = activeBranch?.id || selectedBranchId;
 
+  const { lanUrls } = useLocalLanInfo(true);
+  const { verifiedPublicOrigin } = useVerifiedPublicOrigin(settings, true);
+
   const storefrontQrUrl = useMemo(() => {
     try {
-      const hostname = window.location.hostname;
-      let base = window.location.origin;
-      if (/^https:\/\/ais-dev-/i.test(base)) {
-        base = base.replace(/^https:\/\/ais-dev-/i, 'https://ais-pre-');
-      } else if (hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '::1') {
-        const savedPublic = window.localStorage.getItem('sabaidee_lody_public_share_url');
-        if (savedPublic && /^https?:\/\//i.test(savedPublic)) {
-          base = savedPublic.trim().replace(/\/+$/, '');
-        }
-      }
+      const base = resolveShareOrigin({
+        mode: 'auto',
+        settings,
+        lanUrls,
+        verifiedPublicOrigin,
+      });
       const branchQ = effectiveBranchId ? `&branch=${encodeURIComponent(effectiveBranchId)}` : '';
       return `${base.replace(/\/+$/, '')}/?order=1${branchQ}`;
     } catch {
       return '';
     }
-  }, [effectiveBranchId]);
+  }, [effectiveBranchId, settings, lanUrls, verifiedPublicOrigin]);
 
   useEffect(() => {
     if (!storefrontQrUrl) {
@@ -1099,7 +1104,7 @@ export const PublicOrderingView: React.FC<Props> = ({ onOpenStaffPortal }) => {
         <div className="relative rounded-2xl overflow-hidden border border-[#E5DFD3] bg-[#1A241E] min-h-[15rem] sm:min-h-[17rem] md:min-h-[19.5rem] flex items-center">
           <img
             src={!heroImgFailed && settings?.heroImageUrl ? settings.heroImageUrl : HERO_CAFE_IMAGE}
-            alt={settings?.businessName || 'SabaiBistro & Café'}
+            alt={settings?.businessName || 'Lody Coffee Shop'}
             onError={() => setHeroImgFailed(true)}
             className="absolute inset-0 w-full h-full object-cover opacity-85"
           />
@@ -1140,8 +1145,8 @@ export const PublicOrderingView: React.FC<Props> = ({ onOpenStaffPortal }) => {
             </div>
             <h1 className="text-xl sm:text-3xl md:text-4xl font-bold leading-tight mb-2">
               {language === 'lo'
-                ? settings?.businessNameLo || 'ສະບາຍດີ ບິສໂຕຣ & ຄາເຟ'
-                : settings?.businessName || 'SabaiBistro & Café'}
+                ? settings?.businessNameLo || 'Lody Coffee Shop'
+                : settings?.businessName || 'Lody Coffee Shop'}
             </h1>
             <p className="text-xs sm:text-sm md:text-base text-white/85 mb-4 line-clamp-2">
               {language === 'lo'
@@ -2656,7 +2661,7 @@ export const PublicOrderingView: React.FC<Props> = ({ onOpenStaffPortal }) => {
             {heroQrDataUrl && (
               <a
                 href={heroQrDataUrl}
-                download={`sabaidee-lody-menu-qr-${effectiveBranchId}.png`}
+                download={`lody-coffee-shop-qr-${effectiveBranchId}.png`}
                 className="inline-flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl bg-[#14532D] hover:bg-[#114224] text-xs font-bold text-white"
               >
                 <Download className="w-3.5 h-3.5" />
@@ -2665,6 +2670,32 @@ export const PublicOrderingView: React.FC<Props> = ({ onOpenStaffPortal }) => {
             )}
           </div>
           <div className="w-full grid grid-cols-2 gap-2 pt-1">
+            <button
+              type="button"
+              onClick={async () => {
+                if (!storefrontQrUrl) return;
+                if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+                  try {
+                    await navigator.share({
+                      title: settings?.businessName || 'Lody Coffee Shop',
+                      url: storefrontQrUrl,
+                    });
+                    return;
+                  } catch {
+                    // Fallback to copy
+                  }
+                }
+                try {
+                  await navigator.clipboard.writeText(storefrontQrUrl);
+                  setHeroQrCopied(true);
+                  window.setTimeout(() => setHeroQrCopied(false), 2000);
+                } catch {}
+              }}
+              className="inline-flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 text-xs font-bold text-[#14532D] cursor-pointer"
+            >
+              <Share2 className="w-3.5 h-3.5" />
+              {tr(language, 'ແຊລິ້ງອອນລາຍ', 'Share Online')}
+            </button>
             <button
               type="button"
               onClick={() => {
@@ -2676,18 +2707,18 @@ export const PublicOrderingView: React.FC<Props> = ({ onOpenStaffPortal }) => {
               <CalendarCheck className="w-3.5 h-3.5" />
               {tr(language, 'ຈອງໂຕະເລີຍ', 'Book Table')}
             </button>
-            {storefrontQrUrl && (
-              <a
-                href={storefrontQrUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 text-xs font-bold text-[#14532D]"
-              >
-                <ExternalLink className="w-3.5 h-3.5" />
-                {tr(language, 'ເປີດແທັບໃໝ່', 'Open Tab')}
-              </a>
-            )}
           </div>
+          {storefrontQrUrl && (
+            <a
+              href={storefrontQrUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="w-full inline-flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl border border-[#E5DFD3] bg-[#FAF7F2] hover:bg-white text-xs font-bold text-[#1A241E]"
+            >
+              <ExternalLink className="w-3.5 h-3.5" />
+              {tr(language, 'ເປີດແທັບໃໝ່', 'Open Tab')}
+            </a>
+          )}
         </div>
       </DraggableModal>
     </div>

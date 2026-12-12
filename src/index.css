@@ -197,6 +197,42 @@ html[data-laptop-scale="1"] .dash-col-4 {
   grid-column: span 4 / span 4 !important;
 }
 
+html[data-laptop-scale="1"] .cdisp-split-12 {
+  grid-template-columns: repeat(12, minmax(0, 1fr)) !important;
+}
+
+html[data-laptop-scale="1"] .cdisp-col-7 {
+  grid-column: span 7 / span 7 !important;
+}
+
+html[data-laptop-scale="1"] .cdisp-col-5 {
+  grid-column: span 5 / span 5 !important;
+}
+
+html[data-laptop-scale="1"] .cdisp-paid-2 {
+  grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+}
+
+html[data-laptop-scale="1"] .tables-split-12 {
+  grid-template-columns: repeat(12, minmax(0, 1fr)) !important;
+}
+
+html[data-laptop-scale="1"] .tables-col-9 {
+  grid-column: span 9 / span 9 !important;
+}
+
+html[data-laptop-scale="1"] .tables-col-3 {
+  grid-column: span 3 / span 3 !important;
+}
+
+html[data-laptop-scale="1"] .tables-kpi-4 {
+  grid-template-columns: repeat(4, minmax(0, 1fr)) !important;
+}
+
+html[data-laptop-scale="1"] .tables-card-grid {
+  grid-template-columns: repeat(4, minmax(0, 1fr)) !important;
+}
+
 /* Print Styles */
 @media print {
   body {

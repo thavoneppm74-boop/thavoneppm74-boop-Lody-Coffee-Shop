@@ -36,8 +36,8 @@ export const PrintModal: React.FC<Props> = ({
   const baseCurrency = settings?.baseCurrency || 'LAK';
   const storeName =
     language === 'lo'
-      ? settings?.businessNameLo || 'ສະບາຍດີ ບິສໂຕຣ'
-      : settings?.businessName || 'SabaiBistro & Café';
+      ? settings?.businessNameLo || 'Lody Coffee Shop'
+      : settings?.businessName || 'Lody Coffee Shop';
 
   const isPaidOrder = Boolean(
     order && order.status === 'completed' && order.paymentStatus === 'paid'
@@ -292,7 +292,7 @@ export const PrintModal: React.FC<Props> = ({
                 )}
               </div>
             )}
-            <div>{settings?.receiptFooter || 'Thank you for visiting SabaiBistro & Café!'}</div>
+            <div>{settings?.receiptFooter || 'Thank you for visiting Lody Coffee Shop!'}</div>
           </div>
         </div>
       )}
@@ -378,7 +378,7 @@ export const PrintModal: React.FC<Props> = ({
           </div>
 
           <div className="text-center text-[11px] text-[#6B756D] pt-2 border-t border-dashed border-[#D6CFC2]">
-            {settings?.receiptFooter || 'Thank you for visiting SabaiBistro & Café!'}
+            {settings?.receiptFooter || 'Thank you for visiting Lody Coffee Shop!'}
           </div>
         </div>
       )}
@@ -469,7 +469,7 @@ export const PrintModal: React.FC<Props> = ({
           )}
 
           <div className="text-center text-[11px] text-[#6B756D]">
-            {settings?.receiptFooter || 'Thank you for visiting SabaiBistro & Café!'}
+            {settings?.receiptFooter || 'Thank you for visiting Lody Coffee Shop!'}
           </div>
         </div>
       )}

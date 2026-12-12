@@ -84,6 +84,7 @@ export interface PrinterConfig {
   receiptWidth?: '80mm' | '58mm';
   autoPrintKitchen?: boolean;
   cashDrawerPulse?: boolean;
+  publicShareUrl?: string;
 }
 
 export interface ManagerPinConfig {

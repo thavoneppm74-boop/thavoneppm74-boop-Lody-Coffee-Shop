@@ -57,15 +57,15 @@ export const AuthGate: React.FC<Props> = ({ onBackStorefront, kdsNotice = false 
 
   const storeName =
     language === 'lo'
-      ? settings?.businessNameLo || settings?.businessName || 'Sabaidee Lody & Café Shop'
-      : settings?.businessName || settings?.businessNameLo || 'Sabaidee Lody & Café Shop';
+      ? settings?.businessNameLo || settings?.businessName || 'Lody Coffee Shop'
+      : settings?.businessName || settings?.businessNameLo || 'Lody Coffee Shop';
 
   return (
     <div className="min-h-screen bg-[#FAF7F2] flex flex-col lg:flex-row">
       <div className="hidden lg:block lg:w-1/2 relative overflow-hidden bg-[#14532D]">
         <img
           src={HERO_CAFE_IMAGE}
-          alt="SabaiBistro & Café Interior"
+          alt="Lody Coffee Shop Interior"
           className="w-full h-full object-cover opacity-85"
         />
         <div className="absolute inset-0 bg-gradient-to-t from-[#1A241E]/85 via-[#1A241E]/35 to-transparent flex flex-col justify-end p-12 text-white">

@@ -313,6 +313,7 @@ export const PosView: React.FC<Props> = ({
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const paidBannerHoldUntilRef = useRef<number>(0);
   const hadActiveDisplayRef = useRef<boolean>(false);
+  const initialIdleClearedRef = useRef<boolean>(false);
 
   useEffect(() => {
     const id = window.setInterval(() => setNowMs(Date.now()), 30_000);
@@ -3042,10 +3043,47 @@ export const PosView: React.FC<Props> = ({
   const changeAmt = payMethod === 'cash' ? Math.max(0, cashTendered - dueInPayCurrency) : 0;
 
   useEffect(() => {
-    const branchIdTarget = activeOrder?.branchId || activeBranchId;
+    const branchIdTarget = receiptOrder?.branchId || activeOrder?.branchId || activeBranchId;
     if (!branchIdTarget) return;
 
     if (cart.length === 0 && !payModalOpen) {
+      if (receiptOrder) {
+        paidBannerHoldUntilRef.current = 0;
+        hadActiveDisplayRef.current = true;
+        initialIdleClearedRef.current = true;
+        publishCustomerDisplayState({
+          branchId: branchIdTarget,
+          stage:
+            receiptOrder.status === 'completed' && (receiptOrder.dueAmount || 0) <= 0
+              ? 'paid'
+              : 'ordering',
+          orderNumber: receiptOrder.orderNumber,
+          orderType: receiptOrder.orderType,
+          tableLabel: receiptOrder.tableName,
+          guestCount: receiptOrder.guestCount,
+          memberName: receiptOrder.customerName || receiptOrder.memberName,
+          items: receiptOrder.items || [],
+          currency: receiptOrder.currency || baseCurrency,
+          displayCurrency,
+          subtotal: receiptOrder.subtotal || 0,
+          manualDiscount: receiptOrder.discountAmount || 0,
+          memberDiscount: receiptOrder.memberDiscountAmount || 0,
+          promoDiscount: receiptOrder.promoDiscountAmount || 0,
+          promoName: receiptOrder.promoName,
+          pointsRedeemed: receiptOrder.pointsRedeemed,
+          pointsDiscount: receiptOrder.pointsDiscountAmount || 0,
+          serviceAmt: receiptOrder.serviceChargeAmount || 0,
+          taxAmt: receiptOrder.taxAmount || 0,
+          netTotal: receiptOrder.netTotal || 0,
+          combinedNetDueBase:
+            receiptOrder.dueAmount !== undefined ? receiptOrder.dueAmount : receiptOrder.netTotal,
+          paidAmountBase: receiptOrder.paidAmount ?? receiptOrder.netTotal,
+          pointsEarned: receiptOrder.pointsEarned,
+          updatedAtMs: Date.now(),
+        });
+        return;
+      }
+
       if (Date.now() < paidBannerHoldUntilRef.current) {
         const remaining = Math.max(150, paidBannerHoldUntilRef.current - Date.now());
         const t = window.setTimeout(() => {
@@ -3071,8 +3109,9 @@ export const PosView: React.FC<Props> = ({
         }, remaining);
         return () => window.clearTimeout(t);
       }
-      if (hadActiveDisplayRef.current) {
+      if (hadActiveDisplayRef.current || !initialIdleClearedRef.current) {
         hadActiveDisplayRef.current = false;
+        initialIdleClearedRef.current = true;
         publishCustomerDisplayState({
           branchId: branchIdTarget,
           stage: 'idle',
@@ -3095,6 +3134,7 @@ export const PosView: React.FC<Props> = ({
 
     paidBannerHoldUntilRef.current = 0;
     hadActiveDisplayRef.current = true;
+    initialIdleClearedRef.current = true;
     const payAcc = branchAccounts.find((a) => a.id === payAccountId);
     const tbl = selectedTableId ? branchTables.find((t) => t.id === selectedTableId) : undefined;
     publishCustomerDisplayState({
@@ -3138,6 +3178,7 @@ export const PosView: React.FC<Props> = ({
   }, [
     activeBranchId,
     activeOrder,
+    receiptOrder,
     branchAccounts,
     branchTables,
     baseCurrency,

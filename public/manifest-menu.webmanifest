@@ -1,8 +1,8 @@
 {
   "id": "sabaidee-lody-cafe-menu",
-  "name": "Sabaidee Lody Menu",
-  "short_name": "Lody Menu",
-  "description": "ສັ່ງກາເຟ ແລະ ອາຫານອອນລາຍ — Sabaidee Lody & Café Shop",
+  "name": "Lody Coffee Shop",
+  "short_name": "Lody Coffee Shop",
+  "description": "ສັ່ງກາເຟ ແລະ ອາຫານອອນລາຍ — Lody Coffee Shop",
   "start_url": "/?order=1",
   "scope": "/",
   "display": "standalone",

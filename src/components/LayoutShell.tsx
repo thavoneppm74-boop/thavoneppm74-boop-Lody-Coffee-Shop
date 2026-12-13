@@ -227,7 +227,7 @@ export const LayoutShell: React.FC<Props> = ({
         </div>
       )}
 
-      <div className="flex-1 overflow-y-auto overscroll-contain px-3 py-2 space-y-3">
+      <div className="flex-1 overflow-y-auto no-scrollbar overscroll-contain px-3 py-2 space-y-3">
         {renderNavSection(LABELS[language].dailyOps, DAILY_NAV, false)}
         {renderNavSection(LABELS[language].management, MGMT_NAV, true)}
       </div>

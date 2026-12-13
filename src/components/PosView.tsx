@@ -4951,7 +4951,7 @@ export const PosView: React.FC<Props> = ({
               {tr(language, 'ບໍ່ພົບເມນູທີ່ຄົ້ນຫາ', 'No matching menu items')}
             </div>
           ) : (
-            <div className="pos-catalog-scroll md:max-h-[calc(100vh/var(--laptop-zoom,1)-14.5rem)] md:overflow-y-auto overscroll-contain pr-0.5">
+            <div className="pos-catalog-scroll no-scrollbar md:max-h-[calc(100vh/var(--laptop-zoom,1)-14.5rem)] md:overflow-y-auto overscroll-contain">
               <div className="grid grid-cols-6 gap-1 sm:gap-1.5">
                 {groupedProducts
                   .flatMap((grp) => grp.items)

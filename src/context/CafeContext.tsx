@@ -384,6 +384,16 @@ export interface CafeContextValue {
   deleteCategory: (categoryId: string) => Promise<void>;
   saveModifierGroup: (input: Partial<ModifierGroup> & { name: string; nameLo: string; required: boolean; multiSelect: boolean; options: ModifierGroup['options'] }) => Promise<string>;
   deleteModifierGroup: (groupId: string) => Promise<void>;
+  importModifierGroupsCsv: (
+    groups: Array<{
+      nameLo: string;
+      name: string;
+      required: boolean;
+      multiSelect: boolean;
+      options: Array<{ nameLo: string; name: string; priceDelta: number }>;
+    }>,
+    mode: 'add' | 'upsert'
+  ) => Promise<{ created: number; updated: number; skipped: number }>;
   saveProduct: (input: Partial<Product> & { sku: string; name: string; nameLo: string; categoryId: string; station: StationType; price: number; cost: number; showOnline: boolean; isActive: boolean }) => Promise<string>;
   deleteProduct: (productId: string) => Promise<void>;
   importProductsCsv: (
@@ -2937,6 +2947,82 @@ export const CafeProvider: React.FC<{ children: React.ReactNode }> = ({ children
     await deleteDoc(doc(db, 'modifierGroups', groupId));
   }, []);
 
+  const importModifierGroupsCsv = useCallback(
+    async (
+      groups: Array<{
+        nameLo: string;
+        name: string;
+        required: boolean;
+        multiSelect: boolean;
+        options: Array<{ nameLo: string; name: string; priceDelta: number }>;
+      }>,
+      mode: 'add' | 'upsert'
+    ): Promise<{ created: number; updated: number; skipped: number }> => {
+      let created = 0;
+      let updated = 0;
+      let skipped = 0;
+
+      for (const g of groups) {
+        const nameLo = (g.nameLo || g.name || '').trim().slice(0, 80);
+        const name = (g.name || g.nameLo || '').trim().slice(0, 80);
+        if (!nameLo && !name) {
+          skipped++;
+          continue;
+        }
+
+        const existing = modifierGroups.find(
+          (m) =>
+            (nameLo && m.nameLo.trim().toLowerCase() === nameLo.toLowerCase()) ||
+            (name && m.name.trim().toLowerCase() === name.toLowerCase())
+        );
+
+        if (existing && mode === 'add') {
+          skipped++;
+          continue;
+        }
+
+        const existingOpts = existing?.options || [];
+        const stamp = Date.now();
+        const cleanedOptions = (g.options || [])
+          .filter((o) => o.nameLo.trim() || o.name.trim())
+          .slice(0, 30)
+          .map((o, idx) => {
+            const optLo = (o.nameLo || o.name).trim().slice(0, 80);
+            const optEn = (o.name || o.nameLo).trim().slice(0, 80);
+            const matchedExistingOpt = existingOpts.find(
+              (eo) =>
+                eo.nameLo.trim().toLowerCase() === optLo.toLowerCase() ||
+                eo.name.trim().toLowerCase() === optEn.toLowerCase()
+            );
+            return {
+              id: matchedExistingOpt?.id || `opt_${stamp}_${created + updated}_${idx}`,
+              nameLo: optLo,
+              name: optEn,
+              priceDelta: Math.max(0, Number(o.priceDelta) || 0),
+            };
+          });
+
+        await saveModifierGroup({
+          id: existing?.id,
+          name,
+          nameLo,
+          required: Boolean(g.required),
+          multiSelect: Boolean(g.multiSelect),
+          options: cleanedOptions,
+        });
+
+        if (existing) {
+          updated++;
+        } else {
+          created++;
+        }
+      }
+
+      return { created, updated, skipped };
+    },
+    [modifierGroups, saveModifierGroup]
+  );
+
   const saveProduct = useCallback(
     async (
       input: Partial<Product> & {
@@ -4236,6 +4322,7 @@ export const CafeProvider: React.FC<{ children: React.ReactNode }> = ({ children
       deleteCategory,
       saveModifierGroup,
       deleteModifierGroup,
+      importModifierGroupsCsv,
       saveProduct,
       deleteProduct,
       importProductsCsv,
@@ -4340,6 +4427,7 @@ export const CafeProvider: React.FC<{ children: React.ReactNode }> = ({ children
       deleteCategory,
       saveModifierGroup,
       deleteModifierGroup,
+      importModifierGroupsCsv,
       saveProduct,
       deleteProduct,
       importProductsCsv,

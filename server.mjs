@@ -96,6 +96,135 @@ function getAppBrowserProfileDir() {
   return path.join(getDataDir(), 'AppProfile');
 }
 
+function getAppScreen2BrowserProfileDir() {
+  return path.join(getDataDir(), 'AppProfileScreen2');
+}
+
+function getDisplayAutostartFile() {
+  return path.join(getDataDir(), 'display-autostart.json');
+}
+
+function readDisplayAutostartConfig() {
+  const defaults = { enabled: false, preset: 'customer_display', branchId: 'main' };
+  try {
+    const fp = getDisplayAutostartFile();
+    if (!fs.existsSync(fp)) return defaults;
+    const raw = JSON.parse(fs.readFileSync(fp, 'utf8'));
+    return {
+      enabled: Boolean(raw?.enabled),
+      preset: typeof raw?.preset === 'string' && raw.preset ? raw.preset : 'customer_display',
+      branchId: typeof raw?.branchId === 'string' && raw.branchId ? raw.branchId : 'main',
+    };
+  } catch {
+    return defaults;
+  }
+}
+
+function writeDisplayAutostartConfig(cfg) {
+  try {
+    fs.mkdirSync(getDataDir(), { recursive: true });
+    const clean = {
+      enabled: Boolean(cfg?.enabled),
+      preset: typeof cfg?.preset === 'string' && cfg.preset ? cfg.preset : 'customer_display',
+      branchId: typeof cfg?.branchId === 'string' && cfg.branchId ? cfg.branchId : 'main',
+    };
+    fs.writeFileSync(getDisplayAutostartFile(), JSON.stringify(clean, null, 2), 'utf8');
+    return clean;
+  } catch {
+    return { enabled: false, preset: 'customer_display', branchId: 'main' };
+  }
+}
+
+function buildDisplayPresetPath(preset, branchId) {
+  const bParam = branchId ? `&branch=${encodeURIComponent(branchId)}` : '';
+  if (preset === 'tables_display') return `/?view=tables_display${bParam}`;
+  if (preset === 'kds_kitchen') return `/?view=kds&kiosk=1&station=kitchen${bParam}`;
+  if (preset === 'kds_bar') return `/?view=kds&kiosk=1&station=bar${bParam}`;
+  if (preset === 'kds_dessert') return `/?view=kds&kiosk=1&station=dessert${bParam}`;
+  if (preset === 'kds_all') return `/?view=kds&kiosk=1&station=all${bParam}`;
+  return `/?view=customer_display${bParam}`;
+}
+
+function detectWindowsSecondaryScreenAndRunning() {
+  if (process.platform !== 'win32') return { secondary: null, running: false };
+  try {
+    const ps = [
+      "Add-Type -AssemblyName System.Windows.Forms",
+      "$sec = [System.Windows.Forms.Screen]::AllScreens | Where-Object { -not $_.Primary } | Select-Object -First 1",
+      "$running = [bool](Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { $_.CommandLine -like '*AppProfileScreen2*' } | Select-Object -First 1)",
+      "$obj = @{ running = $running; x = if ($sec) { [int]$sec.WorkingArea.X } else { $null }; y = if ($sec) { [int]$sec.WorkingArea.Y } else { $null }; w = if ($sec) { [int]$sec.WorkingArea.Width } else { $null }; h = if ($sec) { [int]$sec.WorkingArea.Height } else { $null } }",
+      "$obj | ConvertTo-Json -Compress",
+    ].join('; ');
+    const out = execFileSync(
+      'powershell.exe',
+      ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', ps],
+      { encoding: 'utf8', timeout: 3500, windowsHide: true }
+    ).trim();
+    if (!out) return { secondary: null, running: false };
+    const parsed = JSON.parse(out);
+    const hasCoords =
+      Number.isFinite(parsed?.x) &&
+      Number.isFinite(parsed?.y) &&
+      Number.isFinite(parsed?.w) &&
+      Number.isFinite(parsed?.h) &&
+      parsed.w > 0 &&
+      parsed.h > 0;
+    return {
+      running: Boolean(parsed?.running),
+      secondary: hasCoords ? { x: parsed.x, y: parsed.y, w: parsed.w, h: parsed.h } : null,
+    };
+  } catch {
+    return { secondary: null, running: false };
+  }
+}
+
+let screen2LastSpawnAt = 0;
+
+function launchScreen2IfConfigured(force = false) {
+  if (process.platform !== 'win32' || IS_CLOUD_RUN) return false;
+  const cfg = readDisplayAutostartConfig();
+  if (!cfg.enabled) return false;
+  if (!force && Date.now() - screen2LastSpawnAt < 15000) return false;
+
+  const browser = findWindowsChromiumBrowser();
+  if (!browser) return false;
+
+  const { secondary, running } = detectWindowsSecondaryScreenAndRunning();
+  if (!secondary || running) return false;
+
+  const profile2 = getAppScreen2BrowserProfileDir();
+  try {
+    fs.mkdirSync(profile2, { recursive: true });
+  } catch {}
+
+  const screen2Url = `http://localhost:${PORT}${buildDisplayPresetPath(cfg.preset, cfg.branchId)}`;
+  try {
+    const child = spawn(
+      browser,
+      [
+        `--app=${screen2Url}`,
+        `--user-data-dir=${profile2}`,
+        `--window-position=${secondary.x},${secondary.y}`,
+        `--window-size=${secondary.w},${secondary.h}`,
+        '--start-maximized',
+        '--no-first-run',
+        '--no-default-browser-check',
+      ],
+      {
+        cwd: path.dirname(browser),
+        detached: true,
+        stdio: 'ignore',
+        windowsHide: false,
+      }
+    );
+    child.unref();
+    screen2LastSpawnAt = Date.now();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function findWindowsChromiumBrowser() {
   if (process.platform !== 'win32') return '';
   const pf = process.env.ProgramFiles || 'C:\\Program Files';
@@ -119,6 +248,9 @@ function findWindowsChromiumBrowser() {
 }
 
 function runLaunchCommand() {
+  try {
+    launchScreen2IfConfigured(false);
+  } catch {}
   const appUrl = `http://localhost:${PORT}`;
   if (process.platform === 'win32') {
     const browser = findWindowsChromiumBrowser();
@@ -1076,6 +1208,73 @@ const server = http.createServer((req, res) => {
     return;
   }
 
+  if (pathname === '/api/local-display-autostart') {
+    if (IS_CLOUD_RUN) {
+      const payload = JSON.stringify({ supported: false, enabled: false, screen2Running: false });
+      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+      res.end(payload);
+      return;
+    }
+
+    if (method === 'POST') {
+      const chunks = [];
+      let totalBytes = 0;
+      let aborted = false;
+      req.on('data', (chunk) => {
+        if (aborted) return;
+        totalBytes += chunk.length;
+        if (totalBytes > 8192) {
+          aborted = true;
+          res.writeHead(413, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(JSON.stringify({ error: 'Payload too large' }));
+          req.destroy();
+          return;
+        }
+        chunks.push(chunk);
+      });
+      req.on('end', () => {
+        if (aborted) return;
+        try {
+          const parsed = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+          const saved = writeDisplayAutostartConfig(parsed);
+          res.writeHead(200, {
+            'Content-Type': 'application/json; charset=utf-8',
+            'Cache-Control': 'no-cache, no-store, must-revalidate',
+          });
+          res.end(JSON.stringify({ supported: true, ...saved }));
+        } catch {
+          res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(JSON.stringify({ error: 'Invalid JSON' }));
+        }
+      });
+      return;
+    }
+
+    if (method === 'GET' || method === 'HEAD') {
+      const cfg = readDisplayAutostartConfig();
+      const winCheck =
+        process.platform === 'win32'
+          ? detectWindowsSecondaryScreenAndRunning()
+          : { running: false, secondary: null };
+      const payload = JSON.stringify({
+        supported: process.platform === 'win32',
+        ...cfg,
+        screen2Running: winCheck.running || Date.now() - screen2LastSpawnAt < 15000,
+      });
+      res.writeHead(200, {
+        'Content-Type': 'application/json; charset=utf-8',
+        'Content-Length': Buffer.byteLength(payload),
+        'Cache-Control': 'no-cache, no-store, must-revalidate',
+      });
+      res.end(method === 'HEAD' ? undefined : payload);
+      return;
+    }
+
+    res.writeHead(405, { 'Content-Type': 'text/plain; charset=utf-8' });
+    res.end('Method Not Allowed');
+    return;
+  }
+
   if (method !== 'GET' && method !== 'HEAD') {
     res.writeHead(405, { 'Content-Type': 'text/plain; charset=utf-8' });
     res.end('Method Not Allowed');
@@ -1202,6 +1401,13 @@ server.on('listening', () => {
   console.log(`  PID:      ${process.pid}`);
   console.log('======================================================');
   console.log('');
+  if (!IS_CLOUD_RUN && process.platform === 'win32') {
+    setTimeout(() => {
+      try {
+        launchScreen2IfConfigured(false);
+      } catch {}
+    }, 1800).unref();
+  }
 });
 
 server.listen(activePort, HOST);

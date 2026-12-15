@@ -25,7 +25,7 @@ import { STATION_LABELS, tr } from '../constants/i18n';
 import { compressImageFile } from '../utils/imageHelper';
 import { downloadCsv, parseCsvText } from '../utils/csvHelper';
 import { HorizontalScrollStrip } from './HorizontalScrollStrip';
-import { syncEnFromLo } from '../utils/laoAutoFill';
+import { autoSuggestEnFromLo, syncEnFromLo } from '../utils/laoAutoFill';
 import {
   BASIL_STIRFRY_IMAGE,
   CROISSANT_IMAGE,
@@ -135,6 +135,7 @@ export const MenuView: React.FC<Props> = ({ onOpenRecipe }) => {
     deleteCategory,
     saveModifierGroup,
     deleteModifierGroup,
+    importModifierGroupsCsv,
   } = useCafe();
 
   const isOwner = userProfile?.role === 'owner';
@@ -208,6 +209,22 @@ export const MenuView: React.FC<Props> = ({ onOpenRecipe }) => {
   const [generatingRecipes, setGeneratingRecipes] = useState(false);
   const [togglingKey, setTogglingKey] = useState<string | null>(null);
   const csvFileRef = useRef<HTMLInputElement | null>(null);
+
+  // Modifiers CSV Import modal
+  const [modCsvOpen, setModCsvOpen] = useState(false);
+  const [modCsvMode, setModCsvMode] = useState<'add' | 'upsert'>('upsert');
+  const [modCsvFileName, setModCsvFileName] = useState('');
+  const [modCsvGroups, setModCsvGroups] = useState<
+    Array<{
+      nameLo: string;
+      name: string;
+      required: boolean;
+      multiSelect: boolean;
+      options: Array<{ nameLo: string; name: string; priceDelta: number }>;
+    }>
+  >([]);
+  const [modCsvImporting, setModCsvImporting] = useState(false);
+  const modCsvFileRef = useRef<HTMLInputElement | null>(null);
 
   const handleQuickToggle = async (p: Product, field: 'showOnline' | 'isActive') => {
     if (!canEdit) return;
@@ -658,6 +675,209 @@ export const MenuView: React.FC<Props> = ({ onOpenRecipe }) => {
       );
     } finally {
       setCsvImporting(false);
+    }
+  };
+
+  const handleExportModifiersCsv = () => {
+    const headers = [
+      'no',
+      'groupNameLo',
+      'groupNameEn',
+      'required',
+      'multiSelect',
+      'optionNameLo',
+      'optionNameEn',
+      'priceDelta',
+    ];
+    const rows: Array<Array<unknown>> = [];
+    let rowNo = 1;
+    modifierGroups.forEach((g) => {
+      const gLo = g.nameLo || g.name || '';
+      const gEn = g.name || autoSuggestEnFromLo(gLo) || gLo;
+      if (!g.options || g.options.length === 0) {
+        rows.push([
+          rowNo++,
+          gLo,
+          gEn,
+          g.required ? 'true' : 'false',
+          g.multiSelect ? 'true' : 'false',
+          '',
+          '',
+          0,
+        ]);
+        return;
+      }
+      g.options.forEach((opt) => {
+        const oLo = opt.nameLo || opt.name || '';
+        const oEn = opt.name || autoSuggestEnFromLo(oLo) || oLo;
+        rows.push([
+          rowNo++,
+          gLo,
+          gEn,
+          g.required ? 'true' : 'false',
+          g.multiSelect ? 'true' : 'false',
+          oLo,
+          oEn,
+          opt.priceDelta ?? 0,
+        ]);
+      });
+    });
+    downloadCsv(`modifiers_${new Date().toISOString().slice(0, 10)}.csv`, headers, rows);
+  };
+
+  const handleDownloadModifiersTemplate = () => {
+    const headers = [
+      'groupNameLo',
+      'groupNameEn',
+      'required',
+      'multiSelect',
+      'optionNameLo',
+      'optionNameEn',
+      'priceDelta',
+    ];
+    const rows = [
+      ['ລະດັບຄວາມຫວານ', 'Sweetness', 'true', 'false', 'ບໍ່ຫວານ 0%', '0% No Sugar', 0],
+      ['ລະດັບຄວາມຫວານ', 'Sweetness', 'true', 'false', 'ຫວານໜ້ອຍ 25%', '25% Less Sweet', 0],
+      ['ລະດັບຄວາມຫວານ', 'Sweetness', 'true', 'false', 'ຫວານກາງ 50%', '50% Half Sweet', 0],
+      ['ລະດັບຄວາມຫວານ', 'Sweetness', 'true', 'false', 'ຫວານປົກກະຕິ 100%', '100% Normal', 0],
+      ['ຂະໜາດຈອກ', 'Cup Size', 'true', 'false', 'ນ້ອຍ (S)', 'Small (S)', 0],
+      ['ຂະໜາດຈອກ', 'Cup Size', 'true', 'false', 'ກາງ (M)', 'Medium (M)', 5000],
+      ['ຂະໜາດຈອກ', 'Cup Size', 'true', 'false', 'ໃຫຍ່ (L)', 'Large (L)', 10000],
+      ['ເພີ່ມພິເສດ', 'Add-ons / Extras', 'false', 'true', 'ເພີ່ມຊັອດກາເຟ', 'Extra Espresso Shot', 10000],
+      ['ເພີ່ມພິເສດ', 'Add-ons / Extras', 'false', 'true', 'ເພີ່ມໄຂ່ມຸກ', 'Boba Pearls', 8000],
+    ];
+    downloadCsv('modifiers_import_template.csv', headers, rows);
+  };
+
+  const handleModCsvPick = async (file: File | undefined) => {
+    if (!file) return;
+    setModCsvFileName(file.name);
+    const text = await file.text();
+    const { rows } = parseCsvText(text);
+    const parseBool = (v: string | undefined, def: boolean) => {
+      if (!v) return def;
+      const l = v.trim().toLowerCase();
+      if (l === 'false' || l === '0' || l === 'no' || l === 'ບໍ່') return false;
+      if (l === 'true' || l === '1' || l === 'yes' || l === 'ແມ່ນ') return true;
+      return def;
+    };
+
+    const groupedMap = new Map<
+      string,
+      {
+        nameLo: string;
+        name: string;
+        required: boolean;
+        multiSelect: boolean;
+        options: Array<{ nameLo: string; name: string; priceDelta: number }>;
+      }
+    >();
+
+    rows.forEach((r) => {
+      const rawGroupLo =
+        r.groupnamelo ||
+        r['group_name_lo'] ||
+        r.namelo ||
+        r['name_lo'] ||
+        r['ຊື່ກຸ່ມ'] ||
+        r['ກຸ່ມ'] ||
+        r.group ||
+        '';
+      const rawGroupEn =
+        r.groupnameen ||
+        r.groupname ||
+        r['group_name_en'] ||
+        r.nameen ||
+        r['name_en'] ||
+        r.name ||
+        '';
+
+      const gLo = (rawGroupLo || rawGroupEn).trim();
+      const gEn = (rawGroupEn || autoSuggestEnFromLo(gLo) || gLo).trim();
+      if (!gLo && !gEn) return;
+
+      const key = (gLo || gEn).toLowerCase();
+      const req = parseBool(r.required || r['ບັງຄັບ'], false);
+      const multi = parseBool(r.multiselect || r['multi_select'] || r['ຫຼາຍອັນ'], false);
+
+      let groupEntry = groupedMap.get(key);
+      if (!groupEntry) {
+        groupEntry = {
+          nameLo: gLo,
+          name: gEn,
+          required: req,
+          multiSelect: multi,
+          options: [],
+        };
+        groupedMap.set(key, groupEntry);
+      } else {
+        if (!groupEntry.name && gEn) groupEntry.name = gEn;
+        groupEntry.required = groupEntry.required || req;
+        groupEntry.multiSelect = groupEntry.multiSelect || multi;
+      }
+
+      const rawOptLo =
+        r.optionnamelo ||
+        r['option_name_lo'] ||
+        r.optionlo ||
+        r['option_lo'] ||
+        r['ຕົວເລືອກ'] ||
+        r.option ||
+        '';
+      const rawOptEn =
+        r.optionnameen ||
+        r.optionname ||
+        r['option_name_en'] ||
+        r.optionen ||
+        r['option_en'] ||
+        '';
+
+      const oLo = (rawOptLo || rawOptEn).trim();
+      const oEn = (rawOptEn || autoSuggestEnFromLo(oLo) || oLo).trim();
+      if (!oLo && !oEn) return;
+
+      const priceRaw = (r.pricedelta || r['price_delta'] || r.price || r['ລາຄາເພີ່ມ'] || '0')
+        .replace(/,/g, '')
+        .trim();
+      const priceDelta = Math.max(0, Number(priceRaw) || 0);
+
+      const existsOpt = groupEntry.options.some(
+        (o) => o.nameLo.toLowerCase() === oLo.toLowerCase() && o.name.toLowerCase() === oEn.toLowerCase()
+      );
+      if (!existsOpt) {
+        groupEntry.options.push({
+          nameLo: oLo,
+          name: oEn,
+          priceDelta,
+        });
+      }
+    });
+
+    setModCsvGroups(Array.from(groupedMap.values()));
+  };
+
+  const handleConfirmModCsvImport = async () => {
+    if (modCsvGroups.length === 0) return;
+    setModCsvImporting(true);
+    try {
+      const res = await importModifierGroupsCsv(modCsvGroups, modCsvMode);
+      setModCsvOpen(false);
+      setModCsvGroups([]);
+      setModCsvFileName('');
+      showNotice(
+        tr(
+          language,
+          `ນຳເຂົ້າຕົວເລືອກປັບແຕ່ງສຳເລັດ: ເພີ່ມໃໝ່ ${res.created} · ອັບເດດ ${res.updated} · ຂ້າມ ${res.skipped}`,
+          `Modifiers imported: ${res.created} created, ${res.updated} updated, ${res.skipped} skipped`
+        )
+      );
+    } catch {
+      showNotice(
+        tr(language, 'ນຳເຂົ້າຕົວເລືອກບໍ່ສຳເລັດ — ກະລຸນາກວດສອບສິດ', 'Failed to import modifiers.'),
+        'error'
+      );
+    } finally {
+      setModCsvImporting(false);
     }
   };
 
@@ -1178,21 +1398,47 @@ export const MenuView: React.FC<Props> = ({ onOpenRecipe }) => {
 
           {/* Modifiers Card */}
           <div className="bg-white border border-[#E5DFD3] rounded-2xl p-5 space-y-4">
-            <div className="flex items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2 font-bold text-base text-[#1A241E]">
                 <SlidersHorizontal className="w-5 h-5 text-[#B45309]" />
                 {tr(language, 'ຕົວເລືອກປັບແຕ່ງ (Modifiers)', 'Modifier Groups')} ({modifierGroups.length})
               </div>
-              {canEdit && (
+              <div className="flex flex-wrap items-center gap-1.5">
                 <button
                   type="button"
-                  onClick={() => openModifierModal()}
-                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-[#14532D] text-white text-xs font-bold cursor-pointer"
+                  onClick={handleExportModifiersCsv}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border border-[#E5DFD3] bg-white text-xs font-bold text-[#3E4740] hover:bg-[#FAF7F2] cursor-pointer"
+                  title={tr(language, 'ສົ່ງອອກຕົວເລືອກ (ລາວ + ອັງກິດ)', 'Export Modifiers (LA + EN)')}
                 >
-                  <Plus className="w-3.5 h-3.5" />
-                  {tr(language, 'ສ້າງຕົວເລືອກ', 'Add Group')}
+                  <Download className="w-3.5 h-3.5" />
+                  Export
                 </button>
-              )}
+                {canCreate && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setModCsvGroups([]);
+                      setModCsvFileName('');
+                      setModCsvOpen(true);
+                    }}
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border border-[#E5DFD3] bg-white text-xs font-bold text-[#14532D] hover:bg-[#FAF7F2] cursor-pointer"
+                    title={tr(language, 'ນຳເຂົ້າຕົວເລືອກ (ລາວ + ອັງກິດ)', 'Import Modifiers (LA + EN)')}
+                  >
+                    <Upload className="w-3.5 h-3.5" />
+                    Import
+                  </button>
+                )}
+                {canEdit && (
+                  <button
+                    type="button"
+                    onClick={() => openModifierModal()}
+                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-[#14532D] text-white text-xs font-bold cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    {tr(language, 'ສ້າງຕົວເລືອກ', 'Add Group')}
+                  </button>
+                )}
+              </div>
             </div>
 
             {canEdit && (
@@ -1853,6 +2099,147 @@ export const MenuView: React.FC<Props> = ({ onOpenRecipe }) => {
             {csvImporting
               ? tr(language, 'ກຳລັງນຳເຂົ້າ...', 'Importing...')
               : tr(language, `ຢືນຢັນນຳເຂົ້າ (${csvRows.length} ເມນູ)`, `Confirm Import (${csvRows.length})`)}
+          </button>
+        </div>
+      </DraggableModal>
+
+      {/* Modifiers CSV Import Modal */}
+      <DraggableModal
+        open={modCsvOpen}
+        onClose={() => setModCsvOpen(false)}
+        storageKey="modifiers_csv_import"
+        maxWidthClass="max-w-2xl"
+        title={tr(language, 'ນຳເຂົ້າຕົວເລືອກປັບແຕ່ງ (Modifiers CSV Import)', 'Import Modifier Groups from CSV')}
+      >
+        <div className="space-y-4 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2 p-3 rounded-xl bg-[#FAF7F2] border border-[#E5DFD3]">
+            <span className="text-[#4B554E]">
+              {tr(
+                language,
+                'ນຳເຂົ້າກຸ່ມ ແລະ ຕົວເລືອກພ້ອມທັງພາສາລາວ ແລະ ອັງກິດ (groupNameLo, groupNameEn, optionNameLo, optionNameEn, priceDelta)',
+                'Bulk import modifier groups & options with both Lao and English names via UTF-8 CSV.'
+              )}
+            </span>
+            <button
+              type="button"
+              onClick={handleDownloadModifiersTemplate}
+              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-white border border-[#E5DFD3] font-bold text-[#14532D] hover:bg-[#EFE9DD] cursor-pointer"
+            >
+              <Download className="w-3.5 h-3.5" />
+              {tr(language, 'ແບບຟອມ CSV', 'Template')}
+            </button>
+          </div>
+
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              onClick={() => setModCsvMode('upsert')}
+              className={`p-2.5 rounded-xl border text-left cursor-pointer ${
+                modCsvMode === 'upsert' ? 'border-[#14532D] bg-[#14532D]/5 font-bold text-[#14532D]' : 'border-[#E5DFD3]'
+              }`}
+            >
+              <div>{tr(language, 'ເພີ່ມໃໝ່ + ອັບເດດກຸ່ມທີ່ຊື່ຊ້ຳ', 'Add New & Update Matching Group')}</div>
+            </button>
+            <button
+              type="button"
+              onClick={() => setModCsvMode('add')}
+              className={`p-2.5 rounded-xl border text-left cursor-pointer ${
+                modCsvMode === 'add' ? 'border-[#B45309] bg-amber-50 font-bold text-[#B45309]' : 'border-[#E5DFD3]'
+              }`}
+            >
+              <div>{tr(language, 'ເພີ່ມສະເພາະກຸ່ມໃໝ່ (ຂ້າມກຸ່ມເກົ່າ)', 'Add New Only (Skip existing)')}</div>
+            </button>
+          </div>
+
+          <div>
+            <input
+              ref={modCsvFileRef}
+              type="file"
+              accept=".csv,text/csv"
+              className="hidden"
+              onChange={(e) => {
+                const f = e.target.files?.[0];
+                e.target.value = '';
+                void handleModCsvPick(f);
+              }}
+            />
+            <button
+              type="button"
+              onClick={() => modCsvFileRef.current?.click()}
+              className="w-full py-4 rounded-xl border-2 border-dashed border-[#D6CEC0] bg-[#FAF7F2] hover:border-[#14532D] text-[#3E4740] font-bold flex items-center justify-center gap-2 cursor-pointer"
+            >
+              <Upload className="w-4 h-4 text-[#14532D]" />
+              {modCsvFileName || tr(language, 'ຄລິກເພື່ອເລືອກໄຟລ໌ .csv', 'Click to select .csv file')}
+            </button>
+          </div>
+
+          {modCsvGroups.length > 0 && (
+            <div className="space-y-2">
+              <div className="font-bold text-[#14532D]">
+                {tr(
+                  language,
+                  `ພົບ ${modCsvGroups.length} ກຸ່ມຕົວເລືອກພ້ອມນຳເຂົ້າ:`,
+                  `Ready to import ${modCsvGroups.length} modifier groups:`
+                )}
+              </div>
+              <div className="max-h-56 overflow-y-auto border border-[#E5DFD3] rounded-xl">
+                <table className="w-full text-[11px] text-left">
+                  <thead className="bg-[#FAF7F2] border-b border-[#E5DFD3]">
+                    <tr>
+                      <th className="px-2 py-1.5">#</th>
+                      <th className="px-2 py-1.5">{tr(language, 'ຊື່ກຸ່ມ (ລາວ / ອັງກິດ)', 'Group (LA / EN)')}</th>
+                      <th className="px-2 py-1.5">{tr(language, 'ເງື່ອນໄຂ', 'Rule')}</th>
+                      <th className="px-2 py-1.5">{tr(language, 'ຕົວເລືອກ (ລາວ / ອັງກິດ)', 'Options (LA / EN)')}</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#F0EAE0]">
+                    {modCsvGroups.slice(0, 30).map((g, i) => (
+                      <tr key={`${g.nameLo}_${i}`}>
+                        <td className="px-2 py-1.5 font-mono-num align-top">{i + 1}</td>
+                        <td className="px-2 py-1.5 align-top">
+                          <div className="font-semibold text-[#1A241E]">{g.nameLo}</div>
+                          <div className="text-[10px] text-[#5C665E]">{g.name}</div>
+                        </td>
+                        <td className="px-2 py-1.5 align-top text-[10px] text-[#5C665E]">
+                          <div>{g.required ? tr(language, 'ບັງຄັບ', 'Required') : tr(language, 'ບໍ່ບັງຄັບ', 'Optional')}</div>
+                          <div>{g.multiSelect ? tr(language, 'ຫຼາຍອັນ', 'Multi') : tr(language, '1 ອັນ', 'Single')}</div>
+                        </td>
+                        <td className="px-2 py-1.5 align-top">
+                          <div className="font-semibold text-[#14532D] mb-0.5">
+                            {g.options.length} {tr(language, 'ຕົວເລືອກ', 'options')}
+                          </div>
+                          <div className="flex flex-wrap gap-1">
+                            {g.options.slice(0, 4).map((o, oi) => (
+                              <span
+                                key={oi}
+                                className="px-1.5 py-0.5 rounded bg-[#FAF7F2] border border-[#E5DFD3] text-[10px]"
+                              >
+                                {o.nameLo} / {o.name}
+                                {o.priceDelta > 0 ? ` (+${formatDisp(o.priceDelta)})` : ''}
+                              </span>
+                            ))}
+                            {g.options.length > 4 && (
+                              <span className="text-[10px] text-[#6B756D]">+{g.options.length - 4}</span>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+
+          <button
+            type="button"
+            disabled={modCsvGroups.length === 0 || modCsvImporting}
+            onClick={() => void handleConfirmModCsvImport()}
+            className="w-full py-2.5 rounded-xl bg-[#14532D] text-white text-sm font-bold disabled:opacity-45 cursor-pointer"
+          >
+            {modCsvImporting
+              ? tr(language, 'ກຳລັງນຳເຂົ້າ...', 'Importing...')
+              : tr(language, `ຢືນຢັນນຳເຂົ້າ (${modCsvGroups.length} ກຸ່ມ)`, `Confirm Import (${modCsvGroups.length} groups)`)}
           </button>
         </div>
       </DraggableModal>

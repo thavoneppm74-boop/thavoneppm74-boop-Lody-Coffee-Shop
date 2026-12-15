@@ -74,6 +74,7 @@ export const CustomerDisplayView: React.FC<Props> = ({ initialBranchId, onOpenSt
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
   const [menuQrDataUrl, setMenuQrDataUrl] = useState<string>('');
+  const [reconnectTick, setReconnectTick] = useState<number>(0);
 
   useEffect(() => {
     const id = window.setInterval(() => setNowMs(Date.now()), 5000);
@@ -87,11 +88,28 @@ export const CustomerDisplayView: React.FC<Props> = ({ initialBranchId, onOpenSt
   }, []);
 
   useEffect(() => {
-    setDisplayState(null);
+    const bump = () => {
+      setNowMs(Date.now());
+      setReconnectTick((t) => t + 1);
+    };
+    const onVis = () => {
+      if (document.visibilityState === 'visible') bump();
+    };
+    window.addEventListener('online', bump);
+    window.addEventListener('focus', bump);
+    document.addEventListener('visibilitychange', onVis);
+    return () => {
+      window.removeEventListener('online', bump);
+      window.removeEventListener('focus', bump);
+      document.removeEventListener('visibilitychange', onVis);
+    };
+  }, []);
+
+  useEffect(() => {
     return subscribeCustomerDisplayState(selectedBranchId, (next) => {
       setDisplayState(next);
     });
-  }, [selectedBranchId]);
+  }, [selectedBranchId, reconnectTick]);
 
   // Clear stale 'paid' thank-you banner after 25s (if POS didn't already clear) and expire stale ordering/paying bills older than 2h
   const effectiveState = useMemo<CustomerDisplayState | null>(() => {

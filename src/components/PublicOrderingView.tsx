@@ -844,7 +844,7 @@ export const PublicOrderingView: React.FC<Props> = ({ onOpenStaffPortal }) => {
   const handleCheckout = async (e: React.FormEvent) => {
     e.preventDefault();
     if (cart.length === 0 || !customerName.trim() || customerPhone.trim().length < 4) return;
-    void unlockAudioContext();
+    void unlockAudioContext(true);
     setSubmitting(true);
     try {
       const submittedItems = cart.map((i) => ({ ...i }));
@@ -915,7 +915,7 @@ export const PublicOrderingView: React.FC<Props> = ({ onOpenStaffPortal }) => {
     const tbl = availableBookingTables.find((t) => t.id === bookingTableId);
     if (!tbl || !bookingName.trim() || bookingPhone.trim().length < 4) return;
     // Unlock Web Audio synchronously inside the submit gesture so autoplay never blocks the chime
-    void unlockAudioContext();
+    void unlockAudioContext(true);
     setSubmitting(true);
     try {
       const attachedItems =

@@ -42,10 +42,9 @@ import {
   playReservationChime,
   saveSoundPrefs,
   SoundAlertPrefs,
+  subscribeAudioReady,
   subscribeSoundPrefs,
   unlockAudioContext,
-  wasOnlineOrderRecentlyPlayedLocally,
-  wasReservationRecentlyPlayedLocally,
 } from '../utils/soundAlerts';
 
 export type AlertKind = 'new_kds' | 'new_online' | 'new_reservation' | 'ready' | 'low_stock';
@@ -130,8 +129,7 @@ export const OrderAlertCenter: React.FC<Props> = ({ onSelectView, onNavigateAler
   }, []);
 
   useEffect(() => {
-    return attachAutoAudioUnlock(() => {
-      setAudioUnlocked(true);
+    const replayPending = () => {
       const pending = pendingSoundRef.current;
       if (pending && Date.now() - pending.ts < 300000) {
         pendingSoundRef.current = null;
@@ -147,7 +145,20 @@ export const OrderAlertCenter: React.FC<Props> = ({ onSelectView, onNavigateAler
           void playNewOrderChime(p.volume);
         }
       }
+    };
+
+    const unsubUnlock = attachAutoAudioUnlock(() => {
+      setAudioUnlocked(true);
+      replayPending();
     });
+    const unsubReady = subscribeAudioReady((ready) => {
+      setAudioUnlocked(ready);
+      if (ready) replayPending();
+    });
+    return () => {
+      unsubUnlock();
+      unsubReady();
+    };
   }, []);
 
   // Close popover on Escape
@@ -377,7 +388,6 @@ export const OrderAlertCenter: React.FC<Props> = ({ onSelectView, onNavigateAler
       if (prev === undefined && o.status === 'received') {
         const p = prefsRef.current;
         const willRing = p.masterEnabled && p.newOrderEnabled;
-        const alreadyPlayedInSameBrowser = wasOnlineOrderRecentlyPlayedLocally(o.id, 5000);
         pushAlert(
           {
             id: `onl_new_${o.id}_${Date.now()}`,
@@ -392,8 +402,7 @@ export const OrderAlertCenter: React.FC<Props> = ({ onSelectView, onNavigateAler
             createdAtMs: Date.now(),
             muted: !willRing,
           },
-          'online',
-          alreadyPlayedInSameBrowser
+          'online'
         );
       } else if (prev !== undefined && prev !== 'ready' && prev !== 'completed' && o.status === 'ready') {
         const lastKdsReady = recentReadyOrdersRef.current.get(o.orderNumber) || 0;
@@ -444,7 +453,6 @@ export const OrderAlertCenter: React.FC<Props> = ({ onSelectView, onNavigateAler
       const bookedMs = timestampToMs(r.createdAt) || Date.now();
       const bookedStr = formatDateTimeShort(bookedMs);
       const visitStr = `${formatIsoToDDMMYY(r.date)} - ${r.time}`;
-      const alreadyPlayedInSameBrowser = wasReservationRecentlyPlayedLocally(r.id, 5000);
       pushAlert(
         {
           id: `res_new_${r.id}_${Date.now()}`,
@@ -459,8 +467,7 @@ export const OrderAlertCenter: React.FC<Props> = ({ onSelectView, onNavigateAler
           createdAtMs: Date.now(),
           muted: !willRing,
         },
-        'reservation',
-        alreadyPlayedInSameBrowser
+        'reservation'
       );
     }
   }, [reservations, activeBranchId, canViewPos]);
@@ -675,16 +682,19 @@ export const OrderAlertCenter: React.FC<Props> = ({ onSelectView, onNavigateAler
     (prefs.newOrderEnabled || prefs.reservationEnabled || prefs.readyToServeEnabled);
 
   const handleTestNewOrder = async () => {
+    await unlockAudioContext(true);
     const ok = await playNewOrderChime(prefs.volume);
     if (ok) setAudioUnlocked(true);
   };
 
   const handleTestReservation = async () => {
+    await unlockAudioContext(true);
     const ok = await playReservationChime(prefs.volume);
     if (ok) setAudioUnlocked(true);
   };
 
   const handleTestReady = async () => {
+    await unlockAudioContext(true);
     const ok = await playReadyToServeChime(prefs.volume);
     if (ok) setAudioUnlocked(true);
   };
@@ -693,10 +703,10 @@ export const OrderAlertCenter: React.FC<Props> = ({ onSelectView, onNavigateAler
     const nextVal = !prefs.masterEnabled;
     updatePrefs({ masterEnabled: nextVal });
     if (nextVal) {
-      void unlockAudioContext().then((ok) => {
+      void unlockAudioContext(true).then((ok) => {
         if (ok) {
           setAudioUnlocked(true);
-          void playNewOrderChime(prefs.volume * 0.7);
+          void playNewOrderChime(prefs.volume * 0.75);
         }
       });
     }
@@ -755,7 +765,7 @@ export const OrderAlertCenter: React.FC<Props> = ({ onSelectView, onNavigateAler
         type="button"
         onClick={() => {
           setPopoverOpen((v) => !v);
-          void unlockAudioContext().then((ok) => {
+          void unlockAudioContext(true).then((ok) => {
             if (ok) setAudioUnlocked(true);
           });
         }}
@@ -886,7 +896,7 @@ export const OrderAlertCenter: React.FC<Props> = ({ onSelectView, onNavigateAler
                   <button
                     type="button"
                     onClick={() => {
-                      void unlockAudioContext().then((ok) => {
+                      void unlockAudioContext(true).then((ok) => {
                         if (ok) {
                           setAudioUnlocked(true);
                           void playNewOrderChime(prefs.volume);
@@ -1076,9 +1086,11 @@ export const OrderAlertCenter: React.FC<Props> = ({ onSelectView, onNavigateAler
                           <button
                             type="button"
                             onClick={() => {
-                              void playOnlineOrderChime(prefs.volume).then((ok) => {
-                                if (ok) setAudioUnlocked(true);
-                              });
+                              void unlockAudioContext(true).then(() =>
+                                playOnlineOrderChime(prefs.volume).then((ok) => {
+                                  if (ok) setAudioUnlocked(true);
+                                })
+                              );
                             }}
                             className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-teal-200 bg-teal-50 text-teal-800 hover:bg-teal-100 text-[10.5px] font-bold cursor-pointer"
                           >
@@ -1112,7 +1124,7 @@ export const OrderAlertCenter: React.FC<Props> = ({ onSelectView, onNavigateAler
                               const nextVal = !prefs.reservationEnabled;
                               updatePrefs({ reservationEnabled: nextVal });
                               if (nextVal) {
-                                void unlockAudioContext().then((ok) => {
+                                void unlockAudioContext(true).then((ok) => {
                                   if (ok) setAudioUnlocked(true);
                                 });
                               }
@@ -1286,7 +1298,7 @@ export const OrderAlertCenter: React.FC<Props> = ({ onSelectView, onNavigateAler
                           type="button"
                           onClick={async (e) => {
                             e.stopPropagation();
-                            const ok = await unlockAudioContext();
+                            const ok = await unlockAudioContext(true);
                             if (ok) setAudioUnlocked(true);
                             const p = prefsRef.current;
                             if (isRes) void playReservationChime(p.volume);

@@ -31,6 +31,15 @@ import {
   useLocalLanInfo,
   useVerifiedPublicOrigin,
 } from '../utils/shareLinks';
+import {
+  detectExtendedMonitors,
+  fetchLocalDisplayAutostartStatus,
+  getAutoLaunchDisplayConfig,
+  openExternalDisplayWindow,
+  saveAutoLaunchDisplayConfig,
+  ScreenDetailLike,
+  syncLocalDisplayAutostart,
+} from '../utils/displayAutoLaunch';
 
 export type DisplayScreenPreset =
   | 'customer_display'
@@ -45,15 +54,6 @@ interface Props {
   onClose: () => void;
   initialPreset?: DisplayScreenPreset;
   initialDisplayOnly?: boolean;
-}
-
-interface ScreenDetailLike {
-  availLeft: number;
-  availTop: number;
-  availWidth: number;
-  availHeight: number;
-  isPrimary?: boolean;
-  label?: string;
 }
 
 function buildDisplayPath(
@@ -102,6 +102,10 @@ export const CustomerDisplayLauncherModal: React.FC<Props> = ({
   const { lanUrls, lanInterfaces } = useLocalLanInfo(open);
   const { verifiedPublicOrigin } = useVerifiedPublicOrigin(settings, open);
   const [selectedLanUrl, setSelectedLanUrl] = useState('');
+  const [autoConnectScreen2, setAutoConnectScreen2] = useState<boolean>(() =>
+    getAutoLaunchDisplayConfig(activeBranchId).enabled
+  );
+  const [localAutostartSupported, setLocalAutostartSupported] = useState(false);
 
   const isLoopback =
     typeof window !== 'undefined' ? isLoopbackHostname(window.location.hostname) : false;
@@ -121,11 +125,31 @@ export const CustomerDisplayLauncherModal: React.FC<Props> = ({
     setBranchId(activeBranchId);
     setCopied(false);
     setLaunchFeedback(null);
+    const savedAuto = getAutoLaunchDisplayConfig(activeBranchId);
+    setAutoConnectScreen2(savedAuto.enabled);
+    setSelectedScreenIdx(savedAuto.screenIdx);
     if (hasLocalLan) {
       setWirelessNet('lan');
     } else {
       setWirelessNet('online');
     }
+    let active = true;
+    void fetchLocalDisplayAutostartStatus().then((st) => {
+      if (!active) return;
+      setLocalAutostartSupported(st.supported);
+      if (st.supported) {
+        setAutoConnectScreen2(st.enabled);
+        saveAutoLaunchDisplayConfig({
+          enabled: st.enabled,
+          preset: st.preset,
+          branchId: st.branchId || activeBranchId,
+          screenIdx: savedAuto.screenIdx,
+        });
+      }
+    });
+    return () => {
+      active = false;
+    };
   }, [open, initialPreset, initialDisplayOnly, activeBranchId, hasLocalLan]);
 
   useEffect(() => {
@@ -204,78 +228,66 @@ export const CustomerDisplayLauncherModal: React.FC<Props> = ({
   }, [open, mode, usbTetherUrl]);
 
   const detectConnectedScreens = async (): Promise<ScreenDetailLike[]> => {
-    try {
-      const winWithScreens = window as unknown as {
-        getScreenDetails?: () => Promise<{ screens?: ScreenDetailLike[] }>;
-      };
-      if (typeof winWithScreens.getScreenDetails === 'function') {
-        const details = await winWithScreens.getScreenDetails();
-        const screens = Array.isArray(details?.screens) ? details.screens : [];
-        if (screens.length > 0) {
-          setDetectedScreens(screens);
-          const firstSecondaryIdx = screens.findIndex((s) => !s.isPrimary);
-          setSelectedScreenIdx(firstSecondaryIdx >= 0 ? firstSecondaryIdx : screens.length > 1 ? 1 : 0);
-          return screens;
-        }
-      }
-    } catch {
-      // Browser denied or unsupported; fall back to screen.isExtended heuristics
+    const { screens } = await detectExtendedMonitors();
+    if (screens.length > 0) {
+      setDetectedScreens(screens);
+      const firstSecondaryIdx = screens.findIndex((s) => !s.isPrimary);
+      setSelectedScreenIdx(firstSecondaryIdx >= 0 ? firstSecondaryIdx : screens.length > 1 ? 1 : 0);
+      return screens;
     }
     return [];
   };
 
+  const handleToggleAutoConnectScreen2 = async () => {
+    const nextEnabled = !autoConnectScreen2;
+    setAutoConnectScreen2(nextEnabled);
+    const nextCfg = {
+      enabled: nextEnabled,
+      preset,
+      branchId,
+      screenIdx: selectedScreenIdx,
+    };
+    saveAutoLaunchDisplayConfig(nextCfg);
+    if (nextEnabled) {
+      void detectConnectedScreens();
+    }
+    const synced = await syncLocalDisplayAutostart({
+      enabled: nextEnabled,
+      preset,
+      branchId,
+    });
+    if (synced) {
+      setLocalAutostartSupported(true);
+    }
+  };
+
+  useEffect(() => {
+    if (!autoConnectScreen2) return;
+    const nextCfg = {
+      enabled: true,
+      preset,
+      branchId,
+      screenIdx: selectedScreenIdx,
+    };
+    saveAutoLaunchDisplayConfig(nextCfg);
+    void syncLocalDisplayAutostart({
+      enabled: true,
+      preset,
+      branchId,
+    });
+  }, [autoConnectScreen2, preset, branchId, selectedScreenIdx]);
+
   const handleOpenWiredDisplay = async () => {
     setLaunchFeedback(null);
-    const screenEx = window.screen as Screen & {
-      availLeft?: number;
-      availTop?: number;
-      isExtended?: boolean;
-    };
-    let left = Math.max(0, (screenEx.availLeft || 0) + (screenEx.availWidth || 1280));
-    let top = screenEx.availTop || 0;
-    let width = Math.max(1024, screenEx.availWidth || 1280);
-    let height = Math.max(720, screenEx.availHeight || 720);
-    let foundSecondMonitor = false;
-
     const screens = detectedScreens.length > 0 ? detectedScreens : await detectConnectedScreens();
-    if (screens.length > 0) {
-      const targetScreen =
-        screens[selectedScreenIdx] || screens.find((s) => !s.isPrimary) || screens[1] || screens[0];
-      if (targetScreen && (!targetScreen.isPrimary || screens.length > 1)) {
-        foundSecondMonitor = true;
-        left = targetScreen.availLeft;
-        top = targetScreen.availTop;
-        width = targetScreen.availWidth;
-        height = targetScreen.availHeight;
-      }
-    }
+    const res = await openExternalDisplayWindow({
+      url: localDisplayUrl,
+      windowName: `lody_screen_${preset}`,
+      preferredScreenIdx: selectedScreenIdx,
+      knownScreens: screens,
+    });
 
-    const isExtended = Boolean(screenEx.isExtended);
-
-    if (!foundSecondMonitor && !isExtended) {
-      left = Math.max(40, (screenEx.availLeft || 0) + 60);
-      top = Math.max(40, (screenEx.availTop || 0) + 40);
-      width = Math.min(1280, screenEx.availWidth || 1200);
-      height = Math.min(800, screenEx.availHeight || 760);
-    }
-
-    const features = [
-      'popup=yes',
-      'menubar=no',
-      'toolbar=no',
-      'location=no',
-      'status=no',
-      'resizable=yes',
-      'scrollbars=yes',
-      `left=${Math.round(left)}`,
-      `top=${Math.round(top)}`,
-      `width=${Math.round(width)}`,
-      `height=${Math.round(height)}`,
-    ].join(',');
-
-    const windowName = `lody_screen_${preset}`;
-    const popup = window.open(localDisplayUrl, windowName, features);
-    if (!popup) {
+    if (res.status === 'blocked') {
       setLaunchFeedback(
         tr(
           language,
@@ -286,16 +298,9 @@ export const CustomerDisplayLauncherModal: React.FC<Props> = ({
       return;
     }
 
-    popupRef.current = popup;
-    try {
-      popup.moveTo(Math.round(left), Math.round(top));
-      popup.resizeTo(Math.round(width), Math.round(height));
-      popup.focus();
-    } catch {
-      // Ignore cross-origin or browser-restricted moveTo
-    }
+    if (res.popup) popupRef.current = res.popup;
 
-    if (foundSecondMonitor || isExtended) {
+    if (res.foundSecondMonitor) {
       setLaunchFeedback(
         tr(
           language,
@@ -604,6 +609,47 @@ export const CustomerDisplayLauncherModal: React.FC<Props> = ({
                 {launchFeedback}
               </div>
             )}
+
+            {/* Auto-connect Screen 2 on PC / POS startup */}
+            <div className="p-3.5 rounded-2xl border border-emerald-200 bg-emerald-50/70 flex items-center justify-between gap-3">
+              <div className="min-w-0 flex-1 space-y-0.5">
+                <div className="text-xs font-bold text-[#14532D]">
+                  {tr(
+                    language,
+                    'ເຊື່ອມຕໍ່ຈໍ 2 ອັດຕະໂນມັດເມື່ອເປີດຄອມ / ເປີດ POS',
+                    'Auto-open Screen 2 when PC / POS starts'
+                  )}
+                </div>
+                <p className="text-[11px] text-[#4B554E] leading-snug">
+                  {localAutostartSupported
+                    ? tr(
+                        language,
+                        'ເປີດໄວ້ສຳລັບເຄື່ອງທີ່ສຽບສາຍຈໍ 2 ປະໄວ້ — ເວລາເປີດຄອມ ຫຼື ເປີດແອັບ, ຈໍ 2 ຈະເດັ້ງຂຶ້ນອັດຕະໂນມັດທັນທີ.',
+                        'For PCs with Screen 2 left plugged in — automatically opens Screen 2 at Windows startup and POS launch.'
+                      )
+                    : tr(
+                        language,
+                        'ເມື່ອເປີດໜ້າຂາຍ POS ໃນເຄື່ອງນີ້ ລະບົບຈະກວດຫາຈໍ HDMI/USB ແລ້ວເປີດຈໍ 2 ໂອໂຕ (ຕ້ອງອະນຸຍາດ Pop-up ໃນບຣາວເຊີ 1 ຄັ້ງ).',
+                        'Automatically detects your HDMI/USB screen and opens Screen 2 when POS loads (allow Pop-ups once in browser).'
+                      )}
+                </p>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={autoConnectScreen2}
+                onClick={() => void handleToggleAutoConnectScreen2()}
+                className={`px-3.5 py-2 rounded-xl text-xs font-bold border transition shrink-0 cursor-pointer ${
+                  autoConnectScreen2
+                    ? 'bg-[#14532D] text-white border-[#14532D] shadow-sm'
+                    : 'bg-white text-[#5C665E] border-[#E5DFD3] hover:bg-[#FAF7F2]'
+                }`}
+              >
+                {autoConnectScreen2
+                  ? tr(language, 'ເປີດໂອໂຕຢູ່', 'Auto ON')
+                  : tr(language, 'ປິດຢູ່', 'Auto OFF')}
+              </button>
+            </div>
 
             <div className="flex flex-col sm:flex-row gap-2">
               <button

@@ -21,6 +21,7 @@ import {
   MapPin,
   Merge,
   Minus,
+  Monitor,
   PauseCircle,
   Pencil,
   Phone,
@@ -93,6 +94,18 @@ import {
   CustomerDisplayState,
   publishCustomerDisplayState,
 } from '../utils/customerDisplaySync';
+import {
+  resolveLocalScreenBaseOrigin,
+  useVerifiedPublicOrigin,
+} from '../utils/shareLinks';
+import {
+  buildExternalDisplayPath,
+  detectExtendedMonitors,
+  fetchLocalDisplayAutostartStatus,
+  getAutoLaunchDisplayConfig,
+  openExternalDisplayWindow,
+  ScreenDetailLike,
+} from '../utils/displayAutoLaunch';
 
 interface Props {
   preselectedTableId?: string | null;
@@ -236,6 +249,13 @@ export const PosView: React.FC<Props> = ({
   const [cart, setCart] = useState<OrderItem[]>([]);
   const [manualDiscount, setManualDiscount] = useState<number>(0);
   const [billNote, setBillNote] = useState<string>('');
+  const autoLaunchAttemptedRef = useRef(false);
+  const [screen2BlockedPrompt, setScreen2BlockedPrompt] = useState<{
+    url: string;
+    screenIdx: number;
+    screens: ScreenDetailLike[];
+  } | null>(null);
+  const { verifiedPublicOrigin } = useVerifiedPublicOrigin(settings, true);
 
   // Promotions & Coupon state
   const [promoSelection, setPromoSelection] = useState<'auto' | 'none' | string>('auto');
@@ -3260,6 +3280,50 @@ export const PosView: React.FC<Props> = ({
     language,
   ]);
 
+  useEffect(() => {
+    if (autoLaunchAttemptedRef.current || typeof window === 'undefined') return;
+    const cfg = getAutoLaunchDisplayConfig(activeBranchId);
+    if (!cfg.enabled) return;
+    autoLaunchAttemptedRef.current = true;
+
+    let cancelled = false;
+    void (async () => {
+      const localStatus = await fetchLocalDisplayAutostartStatus();
+      if (cancelled) return;
+      if (localStatus.supported && localStatus.screen2Running) {
+        return;
+      }
+
+      const { screens, hasSecondScreen } = await detectExtendedMonitors();
+      if (cancelled || !hasSecondScreen) return;
+
+      const baseOrigin = resolveLocalScreenBaseOrigin(settings, verifiedPublicOrigin);
+      const url = `${baseOrigin}${buildExternalDisplayPath(
+        cfg.preset,
+        cfg.branchId || activeBranchId
+      )}`;
+      const res = await openExternalDisplayWindow({
+        url,
+        windowName: `lody_screen_${cfg.preset}`,
+        preferredScreenIdx: cfg.screenIdx,
+        knownScreens: screens,
+        requireSecondScreen: true,
+      });
+      if (cancelled) return;
+      if (res.status === 'blocked') {
+        setScreen2BlockedPrompt({
+          url,
+          screenIdx: cfg.screenIdx,
+          screens,
+        });
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [activeBranchId, settings, verifiedPublicOrigin]);
+
   const modeBadgeLabel =
     orderType === 'dine_in'
       ? activeTable
@@ -3642,6 +3706,47 @@ export const PosView: React.FC<Props> = ({
         >
           <CheckCircle2 className="w-4 h-4 shrink-0" />
           <span className="leading-snug">{toastMsg}</span>
+        </div>
+      )}
+
+      {screen2BlockedPrompt && (
+        <div className="bg-emerald-50 border border-emerald-300 rounded-2xl px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2.5 text-xs">
+          <div className="flex items-center gap-2 text-[#14532D] font-semibold">
+            <Monitor className="w-4 h-4 shrink-0" />
+            <span>
+              {tr(
+                language,
+                'ກວດພົບຈໍທີ 2 (HDMI/USB) — ກົດປຸ່ມນີ້ເພື່ອເປີດຈໍລູກຄ້າ (ຫຼື ອະນຸຍາດ Pop-up 1 ຄັ້ງເພື່ອໃຫ້ເດັ້ງໂອໂຕທຸກຄັ້ງ)',
+                'Monitor 2 detected — click to open Customer Display (allow Pop-ups once for automatic opening).'
+              )}
+            </span>
+          </div>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={async () => {
+                const res = await openExternalDisplayWindow({
+                  url: screen2BlockedPrompt.url,
+                  preferredScreenIdx: screen2BlockedPrompt.screenIdx,
+                  knownScreens: screen2BlockedPrompt.screens,
+                });
+                if (res.status === 'opened') {
+                  setScreen2BlockedPrompt(null);
+                }
+              }}
+              className="px-3 py-1.5 rounded-xl bg-[#14532D] text-white font-bold hover:bg-[#114224] cursor-pointer"
+            >
+              {tr(language, 'ເປີດຈໍ 2 ດຽວນີ້', 'Open Screen 2')}
+            </button>
+            <button
+              type="button"
+              onClick={() => setScreen2BlockedPrompt(null)}
+              className="p-1.5 rounded-lg text-[#5C665E] hover:bg-emerald-100 cursor-pointer"
+              aria-label="Close"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
         </div>
       )}
 

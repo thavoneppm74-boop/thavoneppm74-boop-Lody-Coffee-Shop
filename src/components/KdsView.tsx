@@ -30,7 +30,9 @@ import { formatTimeHHMM, timestampToMs } from '../utils/csvHelper';
 import {
   attachAutoAudioUnlock,
   isAudioReady,
+  loadSoundPrefs,
   playNewOrderChime,
+  subscribeAudioReady,
   unlockAudioContext,
 } from '../utils/soundAlerts';
 import { resolveLocalScreenBaseOrigin, useVerifiedPublicOrigin } from '../utils/shareLinks';
@@ -132,10 +134,36 @@ export const KdsView: React.FC<Props> = ({
   const [highlightedId, setHighlightedId] = useState<string | null>(null);
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const seenPendingIdsRef = useRef<Set<string> | null>(null);
+  const kdsArmedRef = useRef<boolean>(false);
+  const kdsBranchRef = useRef<string>('');
+  const pendingKdsChimeAtRef = useRef<number | null>(null);
+  const soundEnabledRef = useRef(soundEnabled);
+  soundEnabledRef.current = soundEnabled;
+  const kioskModeRef = useRef(kioskMode);
+  kioskModeRef.current = kioskMode;
   const { verifiedPublicOrigin } = useVerifiedPublicOrigin(settings, !kioskMode);
 
   useEffect(() => {
-    return attachAutoAudioUnlock(() => setAudioUnlocked(true));
+    const replayIfPending = () => {
+      const ts = pendingKdsChimeAtRef.current;
+      if (ts && Date.now() - ts < 300000 && soundEnabledRef.current && kioskModeRef.current) {
+        pendingKdsChimeAtRef.current = null;
+        const vol = loadSoundPrefs().volume;
+        void playNewOrderChime(Math.max(0.85, vol));
+      }
+    };
+    const unsubUnlock = attachAutoAudioUnlock(() => {
+      setAudioUnlocked(true);
+      replayIfPending();
+    });
+    const unsubReady = subscribeAudioReady((ready) => {
+      setAudioUnlocked(ready);
+      if (ready) replayIfPending();
+    });
+    return () => {
+      unsubUnlock();
+      unsubReady();
+    };
   }, []);
 
   useEffect(() => {
@@ -201,6 +229,20 @@ export const KdsView: React.FC<Props> = ({
     [kitchenTickets, activeBranchId]
   );
 
+  // Arm KDS chime baseline per branch so initial Firestore hydration does not spam sounds
+  useEffect(() => {
+    if (!activeBranchId) return;
+    if (kdsBranchRef.current !== activeBranchId) {
+      kdsBranchRef.current = activeBranchId;
+      kdsArmedRef.current = false;
+      seenPendingIdsRef.current = null;
+      const timer = window.setTimeout(() => {
+        kdsArmedRef.current = true;
+      }, 800);
+      return () => window.clearTimeout(timer);
+    }
+  }, [activeBranchId]);
+
   // New-ticket audio chime for dedicated KDS screen / kiosk
   useEffect(() => {
     const relevantPending = branchTickets.filter(
@@ -209,7 +251,7 @@ export const KdsView: React.FC<Props> = ({
         (stationFilter === 'all' ? true : t.station === stationFilter)
     );
     const nextIds = new Set(relevantPending.map((t) => t.id));
-    if (seenPendingIdsRef.current === null) {
+    if (!kdsArmedRef.current || seenPendingIdsRef.current === null) {
       seenPendingIdsRef.current = nextIds;
       return;
     }
@@ -222,7 +264,14 @@ export const KdsView: React.FC<Props> = ({
     }
     seenPendingIdsRef.current = nextIds;
     if (hasNew && soundEnabled && kioskMode) {
-      void playNewOrderChime(0.85);
+      const vol = loadSoundPrefs().volume;
+      void playNewOrderChime(Math.max(0.85, vol)).then((ok) => {
+        if (ok) {
+          setAudioUnlocked(true);
+        } else {
+          pendingKdsChimeAtRef.current = Date.now();
+        }
+      });
     }
   }, [branchTickets, stationFilter, soundEnabled, kioskMode]);
 
@@ -351,7 +400,7 @@ export const KdsView: React.FC<Props> = ({
   };
 
   const handleEnterKiosk = async () => {
-    void unlockAudioContext();
+    void unlockAudioContext(true);
     setKioskMode(true);
     try {
       if (!document.fullscreenElement) {
@@ -528,10 +577,18 @@ export const KdsView: React.FC<Props> = ({
             <button
               type="button"
               onClick={() => {
-                void unlockAudioContext().then((ok) => {
-                  if (ok) setAudioUnlocked(true);
-                });
-                setSoundEnabled((v) => !v);
+                if (!soundEnabled || !audioUnlocked) {
+                  setSoundEnabled(true);
+                  void unlockAudioContext(true).then((ok) => {
+                    if (ok) {
+                      setAudioUnlocked(true);
+                      const vol = loadSoundPrefs().volume;
+                      void playNewOrderChime(Math.max(0.85, vol));
+                    }
+                  });
+                } else {
+                  setSoundEnabled(false);
+                }
               }}
               className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-xs font-bold cursor-pointer ${
                 !soundEnabled

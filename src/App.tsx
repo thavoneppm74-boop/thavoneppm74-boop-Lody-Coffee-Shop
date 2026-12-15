@@ -24,6 +24,7 @@ import {
   isPublicShareableOrigin,
   saveLocalPublicShareOrigin,
 } from './utils/shareLinks';
+import { attachAutoAudioUnlock } from './utils/soundAlerts';
 
 interface InitialRouteConfig {
   view: AppView;
@@ -150,6 +151,10 @@ const AppContent: React.FC = () => {
   const [recipeProductId, setRecipeProductId] = useState<string | null>(null);
   const appliedUrlBranchRef = useRef(false);
   const syncedPublicUrlRef = useRef(false);
+
+  useEffect(() => {
+    return attachAutoAudioUnlock();
+  }, []);
 
   useEffect(() => {
     if (appliedUrlBranchRef.current || !initialRoute.branchId || branches.length === 0) return;

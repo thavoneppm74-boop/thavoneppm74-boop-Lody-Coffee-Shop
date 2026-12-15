@@ -29,7 +29,18 @@ let sharedAudioCtx: AudioContext | null = null;
 let sharedCompressor: DynamicsCompressorNode | null = null;
 let audioUnlockedByGesture = false;
 const listeners = new Set<(prefs: SoundAlertPrefs) => void>();
+const readyListeners = new Set<(ready: boolean) => void>();
 const wavUrlCache = new Map<string, string>();
+
+function notifyAudioReady(ready: boolean): void {
+  readyListeners.forEach((cb) => {
+    try {
+      cb(ready);
+    } catch {
+      // ignore listener errors
+    }
+  });
+}
 
 function getAudioContext(): AudioContext | null {
   if (typeof window === 'undefined') return null;
@@ -37,21 +48,48 @@ function getAudioContext(): AudioContext | null {
     window.AudioContext ||
     (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
   if (!Ctx) return null;
-  if (!sharedAudioCtx) {
+  if (!sharedAudioCtx || sharedAudioCtx.state === 'closed') {
     try {
       sharedAudioCtx = new Ctx();
       sharedCompressor = sharedAudioCtx.createDynamicsCompressor();
-      sharedCompressor.threshold.setValueAtTime(-12, sharedAudioCtx.currentTime);
-      sharedCompressor.knee.setValueAtTime(18, sharedAudioCtx.currentTime);
-      sharedCompressor.ratio.setValueAtTime(6, sharedAudioCtx.currentTime);
-      sharedCompressor.attack.setValueAtTime(0.003, sharedAudioCtx.currentTime);
-      sharedCompressor.release.setValueAtTime(0.15, sharedAudioCtx.currentTime);
+      // Safety limiter only — avoid over-compressing quiet POS/tablet speakers
+      sharedCompressor.threshold.setValueAtTime(-3, sharedAudioCtx.currentTime);
+      sharedCompressor.knee.setValueAtTime(6, sharedAudioCtx.currentTime);
+      sharedCompressor.ratio.setValueAtTime(4, sharedAudioCtx.currentTime);
+      sharedCompressor.attack.setValueAtTime(0.002, sharedAudioCtx.currentTime);
+      sharedCompressor.release.setValueAtTime(0.12, sharedAudioCtx.currentTime);
       sharedCompressor.connect(sharedAudioCtx.destination);
+      sharedAudioCtx.onstatechange = () => {
+        const running = sharedAudioCtx?.state === 'running';
+        if (running) {
+          audioUnlockedByGesture = true;
+        }
+        notifyAudioReady(Boolean(running));
+      };
     } catch {
       return null;
     }
   }
   return sharedAudioCtx;
+}
+
+function playSilentUnlockBuffer(ctx: AudioContext): void {
+  try {
+    const buf = ctx.createBuffer(1, 1, 22050);
+    const src = ctx.createBufferSource();
+    src.buffer = buf;
+    src.connect(ctx.destination);
+    src.start(0);
+    src.stop(ctx.currentTime + 0.001);
+  } catch {
+    // ignore
+  }
+}
+
+function hasActiveUserActivation(): boolean {
+  if (typeof navigator === 'undefined') return false;
+  const ua = (navigator as unknown as { userActivation?: { isActive?: boolean } }).userActivation;
+  return Boolean(ua?.isActive);
 }
 
 export function loadSoundPrefs(): SoundAlertPrefs {
@@ -80,10 +118,18 @@ export function subscribeSoundPrefs(cb: (prefs: SoundAlertPrefs) => void): () =>
   };
 }
 
+export function subscribeAudioReady(cb: (ready: boolean) => void): () => void {
+  readyListeners.add(cb);
+  return () => {
+    readyListeners.delete(cb);
+  };
+}
+
 export function isAudioReady(): boolean {
-  return Boolean(
-    (sharedAudioCtx && sharedAudioCtx.state === 'running') || audioUnlockedByGesture
-  );
+  if (sharedAudioCtx) {
+    return sharedAudioCtx.state === 'running';
+  }
+  return audioUnlockedByGesture;
 }
 
 // Synthesize an in-memory WAV Blob URL for reliable HTML5 <audio> playback fallback
@@ -101,17 +147,18 @@ function buildWavDataUrl(notes: ToneNote[]): string {
     const startIdx = Math.max(0, Math.floor(n.start * sampleRate));
     const endIdx = Math.min(numSamples, Math.floor((n.start + n.dur) * sampleRate));
     const total = Math.max(1, endIdx - startIdx);
-    const attackSamples = Math.min(total, Math.floor(0.015 * sampleRate));
+    const attackSamples = Math.min(total, Math.floor(0.012 * sampleRate));
 
     for (let i = startIdx; i < endIdx; i++) {
       const localIdx = i - startIdx;
       const t = localIdx / sampleRate;
       const envAttack = localIdx < attackSamples ? localIdx / Math.max(1, attackSamples) : 1;
-      const envDecay = Math.pow(1 - localIdx / total, 1.35);
+      const envDecay = Math.pow(1 - localIdx / total, 1.25);
       const env = envAttack * envDecay;
       const fundamental = Math.sin(2 * Math.PI * n.freq * t);
-      const harmonic = Math.sin(2 * Math.PI * n.freq * 2 * t) * 0.35;
-      samples[i] += (fundamental + harmonic) * 0.55 * env;
+      const harmonic = Math.sin(2 * Math.PI * n.freq * 2 * t) * 0.38;
+      const chime = Math.sin(2 * Math.PI * n.freq * 3 * t) * 0.12;
+      samples[i] += (fundamental + harmonic + chime) * 0.72 * env;
     }
   }
 
@@ -152,27 +199,48 @@ async function playWavFallback(notes: ToneNote[], volume: number): Promise<boole
   try {
     const url = buildWavDataUrl(notes);
     const el = new Audio(url);
-    el.volume = Math.max(0.15, Math.min(1, volume));
-    await el.play();
+    el.volume = Math.max(0.25, Math.min(1, volume));
+    await Promise.race([
+      el.play(),
+      new Promise<never>((_, reject) => window.setTimeout(() => reject(new Error('audio_timeout')), 800)),
+    ]);
     audioUnlockedByGesture = true;
+    notifyAudioReady(true);
     return true;
   } catch {
     return false;
   }
 }
 
-export async function unlockAudioContext(): Promise<boolean> {
+export async function unlockAudioContext(fromUserGesture = false): Promise<boolean> {
   const ctx = getAudioContext();
   if (!ctx) return false;
-  if (ctx.state === 'suspended') {
-    try {
-      await ctx.resume();
-    } catch {
-      return false;
-    }
-  }
+  const inGesture = fromUserGesture || hasActiveUserActivation();
+
   if (ctx.state === 'running') {
     audioUnlockedByGesture = true;
+    notifyAudioReady(true);
+    return true;
+  }
+
+  // Trigger silent buffer + resume synchronously inside user gesture so WebKit/Chromium unblocks immediately
+  if (inGesture) {
+    playSilentUnlockBuffer(ctx);
+  }
+
+  try {
+    const timeoutMs = inGesture ? 250 : 120;
+    await Promise.race([
+      ctx.resume().catch(() => undefined),
+      new Promise<void>((resolve) => window.setTimeout(resolve, timeoutMs)),
+    ]);
+  } catch {
+    return false;
+  }
+
+  if ((ctx.state as string) === 'running') {
+    audioUnlockedByGesture = true;
+    notifyAudioReady(true);
     return true;
   }
   return false;
@@ -181,7 +249,7 @@ export async function unlockAudioContext(): Promise<boolean> {
 export function attachAutoAudioUnlock(onUnlocked?: () => void): () => void {
   if (typeof window === 'undefined') return () => {};
   const handler = () => {
-    void unlockAudioContext().then((ready) => {
+    void unlockAudioContext(true).then((ready) => {
       if (ready) onUnlocked?.();
     });
   };
@@ -198,14 +266,14 @@ export function attachAutoAudioUnlock(onUnlocked?: () => void): () => void {
 }
 
 async function playToneSequence(notes: ToneNote[], volume = 0.9): Promise<boolean> {
-  const ready = await unlockAudioContext();
+  const ready = await unlockAudioContext(false);
   const ctx = getAudioContext();
-  if (!ready || !ctx) {
+  if (!ready || !ctx || ctx.state !== 'running') {
     return playWavFallback(notes, volume);
   }
 
-  const gainLevel = Math.max(0.15, Math.min(1, volume)) * 0.65;
-  const now = ctx.currentTime;
+  const gainLevel = Math.max(0.25, Math.min(1, volume)) * 0.85;
+  const now = ctx.currentTime + 0.025;
   const dest = sharedCompressor || ctx.destination;
 
   try {
@@ -222,12 +290,12 @@ async function playToneSequence(notes: ToneNote[], volume = 0.9): Promise<boolea
       oscOvertone.frequency.setValueAtTime(n.freq * 2, now + n.start);
 
       gainMain.gain.setValueAtTime(0.0001, now + n.start);
-      gainMain.gain.exponentialRampToValueAtTime(gainLevel, now + n.start + 0.015);
+      gainMain.gain.exponentialRampToValueAtTime(gainLevel, now + n.start + 0.014);
       gainMain.gain.exponentialRampToValueAtTime(0.0001, now + n.start + n.dur);
 
       gainOver.gain.setValueAtTime(0.0001, now + n.start);
-      gainOver.gain.exponentialRampToValueAtTime(gainLevel * 0.35, now + n.start + 0.015);
-      gainOver.gain.exponentialRampToValueAtTime(0.0001, now + n.start + n.dur * 0.75);
+      gainOver.gain.exponentialRampToValueAtTime(gainLevel * 0.38, now + n.start + 0.014);
+      gainOver.gain.exponentialRampToValueAtTime(0.0001, now + n.start + n.dur * 0.78);
 
       oscMain.connect(gainMain);
       oscOvertone.connect(gainOver);
@@ -240,6 +308,7 @@ async function playToneSequence(notes: ToneNote[], volume = 0.9): Promise<boolea
       oscOvertone.stop(now + n.start + n.dur + 0.03);
     }
     audioUnlockedByGesture = true;
+    notifyAudioReady(true);
     return true;
   } catch {
     return playWavFallback(notes, volume);
@@ -249,10 +318,10 @@ async function playToneSequence(notes: ToneNote[], volume = 0.9): Promise<boolea
 export function playNewOrderChime(volume = 0.9): Promise<boolean> {
   return playToneSequence(
     [
-      { freq: 659.25, start: 0, dur: 0.16, type: 'triangle' },
-      { freq: 987.77, start: 0.14, dur: 0.24, type: 'triangle' },
-      { freq: 659.25, start: 0.44, dur: 0.16, type: 'triangle' },
-      { freq: 987.77, start: 0.58, dur: 0.28, type: 'triangle' },
+      { freq: 659.25, start: 0, dur: 0.17, type: 'triangle' },
+      { freq: 987.77, start: 0.14, dur: 0.25, type: 'triangle' },
+      { freq: 659.25, start: 0.44, dur: 0.17, type: 'triangle' },
+      { freq: 987.77, start: 0.58, dur: 0.3, type: 'triangle' },
     ],
     volume
   );
@@ -261,10 +330,10 @@ export function playNewOrderChime(volume = 0.9): Promise<boolean> {
 export function playOnlineOrderChime(volume = 0.9): Promise<boolean> {
   return playToneSequence(
     [
-      { freq: 659.25, start: 0, dur: 0.15, type: 'sine' },
-      { freq: 880, start: 0.14, dur: 0.15, type: 'sine' },
-      { freq: 1174.66, start: 0.28, dur: 0.26, type: 'sine' },
-      { freq: 1174.66, start: 0.58, dur: 0.28, type: 'sine' },
+      { freq: 659.25, start: 0, dur: 0.16, type: 'triangle' },
+      { freq: 880, start: 0.14, dur: 0.16, type: 'triangle' },
+      { freq: 1174.66, start: 0.28, dur: 0.27, type: 'triangle' },
+      { freq: 1174.66, start: 0.58, dur: 0.3, type: 'triangle' },
     ],
     volume
   );
@@ -273,9 +342,9 @@ export function playOnlineOrderChime(volume = 0.9): Promise<boolean> {
 export function playReadyToServeChime(volume = 0.9): Promise<boolean> {
   return playToneSequence(
     [
-      { freq: 783.99, start: 0, dur: 0.16, type: 'sine' },
-      { freq: 1046.5, start: 0.16, dur: 0.26, type: 'sine' },
-      { freq: 1318.51, start: 0.42, dur: 0.28, type: 'sine' },
+      { freq: 783.99, start: 0, dur: 0.17, type: 'triangle' },
+      { freq: 1046.5, start: 0.16, dur: 0.27, type: 'triangle' },
+      { freq: 1318.51, start: 0.42, dur: 0.3, type: 'triangle' },
     ],
     volume
   );
@@ -284,10 +353,10 @@ export function playReadyToServeChime(volume = 0.9): Promise<boolean> {
 export function playReservationChime(volume = 0.9): Promise<boolean> {
   return playToneSequence(
     [
-      { freq: 523.25, start: 0, dur: 0.16, type: 'triangle' },
-      { freq: 659.25, start: 0.15, dur: 0.16, type: 'triangle' },
-      { freq: 783.99, start: 0.3, dur: 0.26, type: 'triangle' },
-      { freq: 1046.5, start: 0.56, dur: 0.28, type: 'triangle' },
+      { freq: 523.25, start: 0, dur: 0.17, type: 'triangle' },
+      { freq: 659.25, start: 0.15, dur: 0.17, type: 'triangle' },
+      { freq: 783.99, start: 0.3, dur: 0.27, type: 'triangle' },
+      { freq: 1046.5, start: 0.56, dur: 0.3, type: 'triangle' },
     ],
     volume
   );

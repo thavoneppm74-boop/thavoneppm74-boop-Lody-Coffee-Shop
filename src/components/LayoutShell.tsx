@@ -8,7 +8,6 @@ import {
   LogOut,
   Monitor,
   Package,
-  QrCode,
   Settings,
   ShoppingBag,
   Sparkles,
@@ -24,7 +23,6 @@ import { useCafe } from '../context/CafeContext';
 import { BrandLogo } from './BrandLogo';
 import { HorizontalScrollStrip } from './HorizontalScrollStrip';
 import { OrderAlertCenter } from './OrderAlertCenter';
-import { ShareLinkModal } from './ShareLinkModal';
 import {
   CustomerDisplayLauncherModal,
   DisplayScreenPreset,
@@ -115,7 +113,6 @@ export const LayoutShell: React.FC<Props> = ({
 
   const [mobileOpen, setMobileOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
-  const [shareOpen, setShareOpen] = useState(false);
   const [customerDisplayOpen, setCustomerDisplayOpen] = useState(false);
 
   const pendingOnlineCount =
@@ -134,25 +131,6 @@ export const LayoutShell: React.FC<Props> = ({
     const allowed = items.filter((it) => hasPermission(it.module, 'view'));
     if (allowed.length === 0 && !isManagement) return null;
 
-    const shareNavBtn = (
-      <button
-        key="share_qr_nav"
-        type="button"
-        onClick={() => {
-          setShareOpen(true);
-          setMobileOpen(false);
-        }}
-        className="w-full flex items-center justify-between gap-2.5 px-3 py-2.5 rounded-xl text-sm font-semibold text-[#92400E] bg-amber-50/75 border border-amber-200/80 hover:bg-amber-100 transition cursor-pointer"
-      >
-        <span className="flex items-center gap-2.5 min-w-0">
-          <QrCode className="w-4 h-4 shrink-0" />
-          <span className="truncate">{tr(language, 'ແຊລິ້ງ / QR ມືຖື', 'Share Link / QR')}</span>
-        </span>
-      </button>
-    );
-
-    const hasEmployeesItem = allowed.some((it) => it.view === 'employees');
-
     return (
       <div className="space-y-1">
         <div className="px-3 pt-3 pb-1 text-[11px] font-semibold uppercase tracking-wider text-[#6B756D]">
@@ -170,38 +148,35 @@ export const LayoutShell: React.FC<Props> = ({
               : 0;
 
           return (
-            <React.Fragment key={it.view}>
-              <button
-                type="button"
-                onClick={() => {
-                  onSelectView(it.view);
-                  setMobileOpen(false);
-                }}
-                className={`w-full flex items-center justify-between gap-2.5 px-3 py-2.5 rounded-xl text-sm font-medium transition cursor-pointer ${
-                  active
-                    ? 'bg-[#14532D] text-white shadow-sm'
-                    : 'text-[#3E4740] hover:bg-[#EFE9DD] hover:text-[#1A241E]'
-                }`}
-              >
-                <span className="flex items-center gap-2.5 min-w-0">
-                  <Icon className="w-4 h-4 shrink-0" />
-                  <span className="truncate">{label}</span>
+            <button
+              key={it.view}
+              type="button"
+              onClick={() => {
+                onSelectView(it.view);
+                setMobileOpen(false);
+              }}
+              className={`w-full flex items-center justify-between gap-2.5 px-3 py-2.5 rounded-xl text-sm font-medium transition cursor-pointer ${
+                active
+                  ? 'bg-[#14532D] text-white shadow-sm'
+                  : 'text-[#3E4740] hover:bg-[#EFE9DD] hover:text-[#1A241E]'
+              }`}
+            >
+              <span className="flex items-center gap-2.5 min-w-0">
+                <Icon className="w-4 h-4 shrink-0" />
+                <span className="truncate">{label}</span>
+              </span>
+              {badge > 0 && (
+                <span
+                  className={`font-mono-num text-[11px] font-bold px-1.5 py-0.5 rounded-md ${
+                    active ? 'bg-white/20 text-white' : 'bg-[#B45309] text-white'
+                  }`}
+                >
+                  {badge}
                 </span>
-                {badge > 0 && (
-                  <span
-                    className={`font-mono-num text-[11px] font-bold px-1.5 py-0.5 rounded-md ${
-                      active ? 'bg-white/20 text-white' : 'bg-[#B45309] text-white'
-                    }`}
-                  >
-                    {badge}
-                  </span>
-                )}
-              </button>
-              {isManagement && it.view === 'employees' && shareNavBtn}
-            </React.Fragment>
+              )}
+            </button>
           );
         })}
-        {isManagement && !hasEmployeesItem && shareNavBtn}
       </div>
     );
   };
@@ -428,7 +403,6 @@ export const LayoutShell: React.FC<Props> = ({
         <main className="flex-1 min-w-0 p-2.5 sm:p-4 lg:p-5 max-w-[1440px] w-full mx-auto">{children}</main>
       </div>
 
-      <ShareLinkModal open={shareOpen} onClose={() => setShareOpen(false)} />
       <CustomerDisplayLauncherModal
         open={customerDisplayOpen}
         onClose={() => setCustomerDisplayOpen(false)}

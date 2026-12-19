@@ -6,14 +6,16 @@ import {
   Download,
   FileClock,
   Lock,
+  Mic,
   Plus,
   Settings,
   Store,
   Trash2,
   Upload,
+  Volume2,
 } from 'lucide-react';
 import { useCafe } from '../context/CafeContext';
-import { Branch, CurrencyCode } from '../types/cafe';
+import { Branch, CurrencyCode, VoiceAssistantConfig } from '../types/cafe';
 import { DEFAULT_EXCHANGE_RATES, DEFAULT_LOYALTY_CONFIG } from '../utils/cafeMath';
 import { compressImageFile } from '../utils/imageHelper';
 import { hashManagerPin } from '../utils/pinHash';
@@ -87,6 +89,23 @@ export const SettingsView: React.FC = () => {
     settings.managerPinConfig?.requireForCredit ?? true
   );
 
+  // Voice Assistant Config
+  const [voiceNameLabel, setVoiceNameLabel] = useState(
+    settings.voiceAssistantConfig?.assistantName || 'ເຄົາເຕີ້'
+  );
+  const [voiceGender, setVoiceGender] = useState<'female' | 'male'>(
+    settings.voiceAssistantConfig?.voiceGender || 'female'
+  );
+  const [voiceModelVoice, setVoiceModelVoice] = useState<VoiceAssistantConfig['voiceName']>(
+    settings.voiceAssistantConfig?.voiceName || 'Zephyr'
+  );
+  const [micDistance, setMicDistance] = useState<VoiceAssistantConfig['micDistance']>(
+    settings.voiceAssistantConfig?.micDistance || 'medium'
+  );
+  const [quotaSaverMode, setQuotaSaverMode] = useState<boolean>(
+    settings.voiceAssistantConfig?.quotaSaverMode ?? false
+  );
+
   // Branch modal
   const [branchModalOpen, setBranchModalOpen] = useState(false);
   const [editingBranch, setEditingBranch] = useState<Branch | null>(null);
@@ -128,6 +147,13 @@ export const SettingsView: React.FC = () => {
     setRequireForVoid(settings.managerPinConfig?.requireForVoid ?? true);
     setRequireForDiscount(settings.managerPinConfig?.requireForDiscount ?? true);
     setRequireForCredit(settings.managerPinConfig?.requireForCredit ?? true);
+    if (settings.voiceAssistantConfig) {
+      setVoiceNameLabel(settings.voiceAssistantConfig.assistantName || 'ເຄົາເຕີ້');
+      setVoiceGender(settings.voiceAssistantConfig.voiceGender || 'female');
+      setVoiceModelVoice(settings.voiceAssistantConfig.voiceName || 'Zephyr');
+      setMicDistance(settings.voiceAssistantConfig.micDistance || 'medium');
+      setQuotaSaverMode(settings.voiceAssistantConfig.quotaSaverMode ?? false);
+    }
   }, [settings]);
 
   const canEdit = userProfile?.role === 'owner' || hasPermission('settings', 'edit');
@@ -180,9 +206,31 @@ export const SettingsView: React.FC = () => {
           requireForCredit,
           discountThresholdPct: settings.managerPinConfig?.discountThresholdPct ?? 15,
         },
+        voiceAssistantConfig: {
+          assistantName: voiceNameLabel.trim() || 'ເຄົາເຕີ້',
+          voiceGender,
+          voiceName: voiceModelVoice,
+          micDistance,
+          quotaSaverMode,
+        },
       });
       setNewPin('');
       showNotice(tr(language, 'ບັນທຶກການຕັ້ງຄ່າສຳເລັດແລ້ວ!', 'Settings saved!'));
+    } catch (err) {
+      let msg = err instanceof Error ? err.message : String(err);
+      try {
+        const parsed = JSON.parse(msg);
+        if (parsed?.error) msg = parsed.error;
+      } catch {
+        // plain message
+      }
+      showNotice(
+        tr(
+          language,
+          `ບັນທຶກບໍ່ສຳເລັດ: ${msg}`,
+          `Failed to save settings: ${msg}`
+        )
+      );
     } finally {
       setSaving(false);
     }
@@ -596,6 +644,151 @@ export const SettingsView: React.FC = () => {
                       {tr(language, 'ຕ້ອງການ PIN ເມື່ອຂາຍຕິດໜີ້', 'Require for Credit Sale')}
                     </label>
                   </div>
+                </div>
+              </div>
+
+              <div className="bg-white p-4 rounded-2xl border border-[#E5DFD3] space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-sm font-extrabold text-[#1A241E] flex items-center gap-1.5">
+                    <Volume2 className="w-4 h-4 text-[#14532D]" />
+                    {tr(language, 'ຮ້ານ & ສຽງສັ່ງ (ຜູ້ຊ່ວຍເຄົາເຕີ້)', 'Shop & Voice Assistant')}
+                  </span>
+                  <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-emerald-50 text-[#14532D] border border-emerald-200">
+                    {tr(language, 'ລະບົບຟຣີ (AI Counter)', 'Free Tier')}
+                  </span>
+                </div>
+
+                <div className="space-y-1.5">
+                  <label className="block font-semibold">
+                    {tr(language, 'ຊື່ເອີ້ນຜູ້ຊ່ວຍເຄົາເຕີ້ (ປຸກ & ສົນທະນາ)', 'Assistant Wake Name')}
+                  </label>
+                  <div className="flex flex-wrap gap-1.5">
+                    {(['ເຄົາເຕີ້', 'ຄົນຫຼໍ່', 'ຄົນງາມ'] as const).map((preset) => (
+                      <button
+                        key={preset}
+                        type="button"
+                        onClick={() => setVoiceNameLabel(preset)}
+                        className={`px-2.5 py-1 rounded-lg border text-[11px] font-bold cursor-pointer ${
+                          voiceNameLabel.trim() === preset
+                            ? 'bg-[#14532D] text-white border-[#14532D]'
+                            : 'bg-[#FAF7F2] text-[#4B554E] border-[#E5DFD3] hover:bg-white'
+                        }`}
+                      >
+                        {preset}
+                      </button>
+                    ))}
+                  </div>
+                  <input
+                    type="text"
+                    maxLength={24}
+                    value={voiceNameLabel}
+                    onChange={(e) => setVoiceNameLabel(e.target.value)}
+                    placeholder="ເຄົາເຕີ້"
+                    className="w-full px-3 py-2 rounded-xl border border-[#E5DFD3] bg-[#FAF7F2]"
+                  />
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <div>
+                    <label className="block font-semibold mb-1">
+                      {tr(language, 'ເພດ & ສຽງເວົ້າ', 'Voice Gender & Tone')}
+                    </label>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setVoiceGender('female');
+                          if (voiceModelVoice === 'Puck' || voiceModelVoice === 'Charon' || voiceModelVoice === 'Fenrir') {
+                            setVoiceModelVoice('Zephyr');
+                          }
+                        }}
+                        className={`py-2 rounded-xl border font-bold cursor-pointer ${
+                          voiceGender === 'female'
+                            ? 'bg-rose-600 text-white border-rose-600'
+                            : 'bg-[#FAF7F2] text-[#4B554E] border-[#E5DFD3]'
+                        }`}
+                      >
+                        {tr(language, 'ສຽງຜູ້ຍິງ', 'Female')}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setVoiceGender('male');
+                          if (voiceModelVoice === 'Zephyr' || voiceModelVoice === 'Kore') {
+                            setVoiceModelVoice('Puck');
+                          }
+                        }}
+                        className={`py-2 rounded-xl border font-bold cursor-pointer ${
+                          voiceGender === 'male'
+                            ? 'bg-sky-700 text-white border-sky-700'
+                            : 'bg-[#FAF7F2] text-[#4B554E] border-[#E5DFD3]'
+                        }`}
+                      >
+                        {tr(language, 'ສຽງຜູ້ຊາຍ', 'Male')}
+                      </button>
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block font-semibold mb-1">
+                      {tr(language, 'ສຽງຫຼັກ (Preset Voice)', 'Voice Preset')}
+                    </label>
+                    <select
+                      value={voiceModelVoice}
+                      onChange={(e) =>
+                        setVoiceModelVoice(e.target.value as VoiceAssistantConfig['voiceName'])
+                      }
+                      className="w-full px-2.5 py-2 rounded-xl border border-[#E5DFD3] bg-[#FAF7F2] font-semibold"
+                    >
+                      {voiceGender === 'female' ? (
+                        <>
+                          <option value="Zephyr">Zephyr ({tr(language, 'ອ່ອນຫວານ · ເປັນກັນເອງ', 'Warm')})</option>
+                          <option value="Kore">Kore ({tr(language, 'ຊັດເຈນ · ຄ່ອງແຄ້ວ', 'Crisp')})</option>
+                        </>
+                      ) : (
+                        <>
+                          <option value="Puck">Puck ({tr(language, 'ເປັນກັນເອງ · ຄ່ອງແຄ້ວ', 'Friendly')})</option>
+                          <option value="Charon">Charon ({tr(language, 'ສຸຂຸມ · ຊັດເຈນ', 'Calm')})</option>
+                          <option value="Fenrir">Fenrir ({tr(language, 'ໜັກແໜ້ນ', 'Deep')})</option>
+                        </>
+                      )}
+                    </select>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 items-center pt-1">
+                  <div>
+                    <label className="block font-semibold mb-1 flex items-center gap-1">
+                      <Mic className="w-3.5 h-3.5 text-[#14532D]" />
+                      {tr(language, 'ລະດັບໄມໂຄຣໂຟນ', 'Mic Range Preset')}
+                    </label>
+                    <select
+                      value={micDistance}
+                      onChange={(e) =>
+                        setMicDistance(e.target.value as VoiceAssistantConfig['micDistance'])
+                      }
+                      className="w-full px-2.5 py-2 rounded-xl border border-[#E5DFD3] bg-[#FAF7F2] font-semibold"
+                    >
+                      <option value="close">{tr(language, 'ໃກ້ (ໜ້າຄອມ)', 'Close')}</option>
+                      <option value="medium">{tr(language, 'ປານກາງ (ໜ້າເຄົາເຕີ້)', 'Medium')}</option>
+                      <option value="far">{tr(language, 'ເວົ້າໄກ (ໃນຮ້ານ)', 'Far')}</option>
+                    </select>
+                  </div>
+
+                  <label className="inline-flex items-center gap-2 font-semibold cursor-pointer pt-4">
+                    <input
+                      type="checkbox"
+                      checked={quotaSaverMode}
+                      onChange={(e) => setQuotaSaverMode(e.target.checked)}
+                    />
+                    <span>
+                      {tr(
+                        language,
+                        'ໂໝດປະຢັດໂຄຕ້າ + ກອງສຽງລົບກວນ',
+                        'Quota-Saver + Noise Gate'
+                      )}
+                    </span>
+                  </label>
                 </div>
               </div>
             </div>

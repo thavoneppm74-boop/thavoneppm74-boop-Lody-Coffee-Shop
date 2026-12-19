@@ -98,6 +98,7 @@ import {
   resolveLocalScreenBaseOrigin,
   useVerifiedPublicOrigin,
 } from '../utils/shareLinks';
+import { markViewDraft } from '../utils/workspaceDraft';
 import {
   buildExternalDisplayPath,
   detectExtendedMonitors,
@@ -106,6 +107,8 @@ import {
   openExternalDisplayWindow,
   ScreenDetailLike,
 } from '../utils/displayAutoLaunch';
+import { compressImageFile } from '../utils/imageHelper';
+import { PosVoiceController, registerPosVoiceController } from '../utils/voiceActionBus';
 
 interface Props {
   preselectedTableId?: string | null;
@@ -296,6 +299,17 @@ export const PosView: React.FC<Props> = ({
   const [creditNote, setCreditNote] = useState('');
   const [extraOrderIdsToPay, setExtraOrderIdsToPay] = useState<string[]>([]);
   const [payError, setPayError] = useState<string | null>(null);
+  const [slipChecking, setSlipChecking] = useState(false);
+  const [slipResult, setSlipResult] = useState<{
+    isValidSlip: boolean;
+    amount: number;
+    currency: string;
+    bankName?: string;
+    reference?: string;
+    matchesExpected: boolean;
+    summaryLo: string;
+  } | null>(null);
+  const slipInputRef = useRef<HTMLInputElement | null>(null);
 
   // Table Operations modal (Move / Split / Merge / Pay for Other Table)
   const [tableOpsOpen, setTableOpsOpen] = useState(false);
@@ -327,6 +341,51 @@ export const PosView: React.FC<Props> = ({
 
   // Manager PIN gate state
   const [pinPrompt, setPinPrompt] = useState<{ label: string; action: () => void } | null>(null);
+
+  useEffect(() => {
+    const unsentCart = cart.some((i) => !i.voided && !i.sentToKds);
+    const activeNewBill = cart.length > 0 && !editingOrderId;
+    const hasOpenFormModal =
+      payModalOpen ||
+      inlineEnrollOpen ||
+      quickMemberOpen ||
+      Boolean(modProduct) ||
+      tableOpsOpen ||
+      holdChoiceOpen ||
+      Boolean(repayCreditTarget) ||
+      Boolean(editingCreditOrder) ||
+      Boolean(voidPaidTarget);
+    const hasDraft = unsentCart || activeNewBill || manualDiscount > 0 || hasOpenFormModal;
+
+    if (!hasDraft) {
+      markViewDraft('pos', false);
+      return;
+    }
+
+    const noteLo =
+      cart.length > 0
+        ? `ກຳລັງເຮັດບິນ ${cart.length} ລາຍການຄ້າງໄວ້`
+        : 'ມີໜ້າຕ່າງລາຍການຄ້າງໄວ້';
+    const noteEn =
+      cart.length > 0
+        ? `${cart.length} item${cart.length > 1 ? 's' : ''} in active bill`
+        : 'Unfinished form open';
+
+    markViewDraft('pos', true, { lo: noteLo, en: noteEn });
+  }, [
+    cart,
+    editingOrderId,
+    manualDiscount,
+    payModalOpen,
+    inlineEnrollOpen,
+    quickMemberOpen,
+    modProduct,
+    tableOpsOpen,
+    holdChoiceOpen,
+    repayCreditTarget,
+    editingCreditOrder,
+    voidPaidTarget,
+  ]);
 
   // Confirm void / cancel online modals
   const [voidConfirmOpen, setVoidConfirmOpen] = useState(false);
@@ -3324,6 +3383,144 @@ export const PosView: React.FC<Props> = ({
     };
   }, [activeBranchId, settings, verifiedPublicOrigin]);
 
+  const handleVerifySlipFile = async (file: File) => {
+    setSlipChecking(true);
+    setSlipResult(null);
+    try {
+      const dataUrl = await compressImageFile(file, 900, 0.85);
+      const commaIdx = dataUrl.indexOf(',');
+      const base64 = commaIdx >= 0 ? dataUrl.slice(commaIdx + 1) : dataUrl;
+      const mimeType = dataUrl.startsWith('data:image/png') ? 'image/png' : 'image/jpeg';
+      const res = await fetch('/api/verify-slip', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          imageBase64: base64,
+          mimeType,
+          expectedAmountLak: combinedNetDueBase,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setPayError(data.error || 'ບໍ່ສາມາດກວດສະລິບໄດ້');
+        return;
+      }
+      setSlipResult(data);
+      if (data.reference && !payRef.trim()) {
+        setPayRef(String(data.reference));
+      }
+    } catch {
+      setPayError('ການກວດສະລິບຂັດຂ້ອງ ກະລຸນາລອງໃໝ່');
+    } finally {
+      setSlipChecking(false);
+    }
+  };
+
+  const voiceControllerRef = useRef<PosVoiceController | null>(null);
+  voiceControllerRef.current = {
+    getState: () => ({
+      billTab,
+      orderType,
+      selectedTableId,
+      editingOrderId,
+      cart,
+      netTotal,
+      payModalOpen,
+    }),
+    selectTakeawayMode: () => {
+      handleBillTabClick('takeaway');
+      setBillCollapsed(false);
+    },
+    selectTableForBill: (tableId: string) => {
+      loadTableIntoPos(tableId);
+    },
+    setBillTab: (tab) => {
+      handleBillTabClick(tab);
+    },
+    setCategoryFilter: (catId: string) => {
+      setSelectedCat(catId);
+    },
+    loadOrderById: (orderId: string) => {
+      const found = orders.find((o) => o.id === orderId);
+      if (found) loadOrderIntoPos(found);
+    },
+    pushDirectItems: (items) => {
+      items.forEach((it) =>
+        pushItemToCart(it.product, it.modifiers || [], it.qty, it.note || '')
+      );
+    },
+    removeOrAdjustCartItem: (productQuery, action, qty, note) => {
+      const q = productQuery.trim().toLowerCase();
+      if (!q) return false;
+      let matched = false;
+      setCart((prev) => {
+        const idx = prev.findIndex(
+          (i) => i.nameLo.toLowerCase().includes(q) || i.name.toLowerCase().includes(q)
+        );
+        if (idx < 0) return prev;
+        matched = true;
+        const next = [...prev];
+        if (action === 'remove') {
+          next.splice(idx, 1);
+        } else if (action === 'decrease_qty') {
+          const nextQty = next[idx].qty - Math.max(1, Number(qty) || 1);
+          if (nextQty <= 0) next.splice(idx, 1);
+          else next[idx] = { ...next[idx], qty: nextQty, lineTotal: nextQty * next[idx].unitPrice };
+        } else if (action === 'set_qty') {
+          const nextQty = Math.max(1, Number(qty) || 1);
+          next[idx] = { ...next[idx], qty: nextQty, lineTotal: nextQty * next[idx].unitPrice };
+        } else if (action === 'update_note') {
+          next[idx] = { ...next[idx], note: note || '' };
+        }
+        return next;
+      });
+      return matched;
+    },
+    sendToKdsNow: async () => {
+      await handleSendToKitchen();
+      return editingOrderId;
+    },
+    holdBillNow: async () => {
+      await handleHoldOrder();
+    },
+    openCheckoutModal: (opts) => {
+      openPaymentModal(opts);
+    },
+    openDailyHistoryModal: () => {
+      setHistoryOpen(true);
+    },
+    openBankQrModal: () => {
+      setPayMethod('qr');
+      if (editingOrderId) {
+        openPaymentModal({ initialCredit: false });
+      } else if (cart.length > 0) {
+        openPaymentModal({ allowCreditDraft: true, initialCredit: true });
+      } else {
+        showToast(tr(language, 'ກະລຸນາເລືອກບິນກ່ອນເປີດໜ້າ QR ຮັບໂອນ', 'Select a bill before opening payment QR'));
+      }
+    },
+  };
+
+  useEffect(() => {
+    registerPosVoiceController({
+      getState: () => voiceControllerRef.current!.getState(),
+      selectTakeawayMode: () => voiceControllerRef.current!.selectTakeawayMode(),
+      selectTableForBill: (id) => voiceControllerRef.current!.selectTableForBill(id),
+      setBillTab: (tab) => voiceControllerRef.current!.setBillTab(tab),
+      setCategoryFilter: (catId) => voiceControllerRef.current!.setCategoryFilter(catId),
+      loadOrderById: (id) => voiceControllerRef.current!.loadOrderById(id),
+      pushDirectItems: (items) => voiceControllerRef.current!.pushDirectItems(items),
+      removeOrAdjustCartItem: (pq, act, qty, note) =>
+        voiceControllerRef.current!.removeOrAdjustCartItem(pq, act, qty, note),
+      sendToKdsNow: () => voiceControllerRef.current!.sendToKdsNow(),
+      holdBillNow: () => voiceControllerRef.current!.holdBillNow(),
+      openCheckoutModal: (opts) => voiceControllerRef.current!.openCheckoutModal(opts),
+      openDailyHistoryModal: () => voiceControllerRef.current!.openDailyHistoryModal(),
+      openBankQrModal: () => voiceControllerRef.current!.openBankQrModal(),
+    });
+    return () => registerPosVoiceController(null);
+  }, []);
+
   const modeBadgeLabel =
     orderType === 'dine_in'
       ? activeTable
@@ -4287,8 +4484,24 @@ export const PosView: React.FC<Props> = ({
         ) : billTab === 'dine_in' ? (
           sortedBranchTables.length > 0 || walkInDineInOrders.length > 0 ? (
             <div className="space-y-2">
-              {/* Row 1: Compact horizontal list of tables ONLY, colored by occupancy status */}
+              {/* Row 1: Pinned Takeaway button at the front + compact horizontal list of tables */}
               <HorizontalScrollStrip className="flex items-center gap-1.5 pb-1">
+                <button
+                  key="pinned_takeaway_btn"
+                  type="button"
+                  onClick={() => {
+                    handleBillTabClick('takeaway');
+                    setBillCollapsed(false);
+                  }}
+                  className={`px-3 py-1.5 rounded-xl border-2 text-xs font-extrabold whitespace-nowrap shrink-0 flex items-center gap-1.5 transition cursor-pointer ${
+                    orderType === 'takeaway'
+                      ? 'border-amber-700 bg-amber-600 text-white shadow-sm ring-2 ring-amber-300'
+                      : 'border-amber-400 bg-amber-50 text-amber-950 hover:bg-amber-100'
+                  }`}
+                >
+                  <ShoppingBag className="w-3.5 h-3.5" />
+                  <span>{tr(language, 'ຊື້ກັບບ້ານ (ບໍ່ນັ່ງ)', 'Takeaway (No Table)')}</span>
+                </button>
                 {sortedBranchTables.map((tbl) => {
                   const tableOrders = dineInOpenOrders.filter(
                     (o) => o.tableId === tbl.id || o.id === tbl.currentOrderId
@@ -7151,15 +7364,69 @@ export const PosView: React.FC<Props> = ({
                   </div>
                 </div>
               ) : payMethod !== 'cash' ? (
-                <div>
-                  <label className="block text-xs font-semibold mb-1">
-                    {tr(language, 'ເລກອ້າງອີງ (Ref)', 'Transfer Reference')}
-                  </label>
-                  <input
-                    value={payRef}
-                    onChange={(e) => setPayRef(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl border border-[#E5DFD3] text-sm font-mono-num"
-                  />
+                <div className="space-y-2">
+                  <div className="flex items-end gap-2">
+                    <div className="flex-1">
+                      <label className="block text-xs font-semibold mb-1">
+                        {tr(language, 'ເລກອ້າງອີງ (Ref)', 'Transfer Reference')}
+                      </label>
+                      <input
+                        value={payRef}
+                        onChange={(e) => setPayRef(e.target.value)}
+                        className="w-full px-3 py-2 rounded-xl border border-[#E5DFD3] text-sm font-mono-num"
+                      />
+                    </div>
+                    <input
+                      ref={slipInputRef}
+                      type="file"
+                      accept="image/*"
+                      className="hidden"
+                      onChange={(e) => {
+                        const f = e.target.files?.[0];
+                        e.target.value = '';
+                        if (f) void handleVerifySlipFile(f);
+                      }}
+                    />
+                    <button
+                      type="button"
+                      disabled={slipChecking}
+                      onClick={() => slipInputRef.current?.click()}
+                      className="px-3 py-2 rounded-xl border border-[#14532D]/40 bg-emerald-50 text-[#14532D] text-xs font-bold hover:bg-emerald-100 whitespace-nowrap flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                    >
+                      <Sparkles className="w-3.5 h-3.5" />
+                      <span>
+                        {slipChecking
+                          ? tr(language, 'ກຳລັງກວດ...', 'Checking...')
+                          : tr(language, 'ກວດສະລິບ AI (ຟຣີ)', 'AI Slip Check')}
+                      </span>
+                    </button>
+                  </div>
+
+                  {slipResult && (
+                    <div
+                      className={`rounded-xl px-3 py-2 text-xs font-semibold border ${
+                        slipResult.isValidSlip && slipResult.matchesExpected
+                          ? 'bg-emerald-50 border-emerald-300 text-[#14532D]'
+                          : 'bg-amber-50 border-amber-300 text-amber-900'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span>
+                          {slipResult.isValidSlip && slipResult.matchesExpected ? '✅' : '⚠️'}{' '}
+                          {slipResult.bankName || 'Bank'} ·{' '}
+                          {Number(slipResult.amount || 0).toLocaleString()} {slipResult.currency}
+                        </span>
+                        {slipResult.matchesExpected && (
+                          <span className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-600 text-white">
+                            ຍອດກົງກັນ
+                          </span>
+                        )}
+                      </div>
+                      {slipResult.summaryLo && (
+                        <div className="text-[11px] mt-0.5 opacity-90">{slipResult.summaryLo}</div>
+                      )}
+                    </div>
+                  )}
                 </div>
               ) : null}
             </>

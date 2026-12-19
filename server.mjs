@@ -4,6 +4,11 @@ import path from 'node:path';
 import os from 'node:os';
 import { spawn, execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import 'dotenv/config';
+import {
+  attachGeminiLiveWs,
+  handleVoiceHttpRequest,
+} from './server/geminiVoiceBridge.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -1149,6 +1154,16 @@ const server = http.createServer((req, res) => {
     return;
   }
 
+  if (pathname.startsWith('/api/voice-') || pathname === '/api/verify-slip') {
+    void handleVoiceHttpRequest(req, res, pathname).catch((err) => {
+      if (!res.headersSent) {
+        res.writeHead(500, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify({ error: err instanceof Error ? err.message : 'Server error' }));
+      }
+    });
+    return;
+  }
+
   if (pathname === '/api/customer-display') {
     if (method === 'POST') {
       const chunks = [];
@@ -1352,6 +1367,8 @@ const server = http.createServer((req, res) => {
     sendFile(res, INDEX_FILE, isHead);
   });
 });
+
+attachGeminiLiveWs(server);
 
 server.on('clientError', (_err, socket) => {
   if (socket.writable) socket.end('HTTP/1.1 400 Bad Request\r\n\r\n');

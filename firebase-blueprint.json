@@ -23,6 +23,7 @@
         "loyaltyConfig": { "type": "object" },
         "printerConfig": { "type": "object" },
         "managerPinConfig": { "type": "object" },
+        "voiceAssistantConfig": { "type": "object" },
         "updatedByUid": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }

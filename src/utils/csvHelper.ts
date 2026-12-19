@@ -1,3 +1,5 @@
+import * as XLSX from 'xlsx';
+
 export function downloadCsv(
   filename: string,
   headers: string[],
@@ -26,6 +28,53 @@ export function downloadCsv(
   link.click();
   document.body.removeChild(link);
   setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+export function downloadExcel(
+  filename: string,
+  sheetName: string,
+  headers: string[],
+  rows: Array<Array<unknown>>,
+  options?: { colWidths?: number[]; numberCols?: number[] }
+): void {
+  const aoa = [headers, ...rows];
+  const ws = XLSX.utils.aoa_to_sheet(aoa);
+
+  const widths =
+    options?.colWidths ||
+    headers.map((h, colIdx) => {
+      let maxLen = h.length + 4;
+      for (const r of rows) {
+        const len = String(r[colIdx] ?? '').length + 3;
+        if (len > maxLen) maxLen = len;
+      }
+      return Math.min(45, Math.max(12, maxLen));
+    });
+  ws['!cols'] = widths.map((wch) => ({ wch }));
+
+  if (headers.length > 0) {
+    const lastCol = XLSX.utils.encode_col(headers.length - 1);
+    const lastRow = Math.max(1, rows.length + 1);
+    ws['!autofilter'] = { ref: `A1:${lastCol}${lastRow}` };
+  }
+
+  if (options?.numberCols && options.numberCols.length > 0) {
+    for (let rIdx = 1; rIdx <= rows.length; rIdx++) {
+      for (const cIdx of options.numberCols) {
+        const addr = XLSX.utils.encode_cell({ r: rIdx, c: cIdx });
+        const cell = ws[addr];
+        if (cell && typeof cell.v === 'number') {
+          cell.z = '#,##0';
+        }
+      }
+    }
+  }
+
+  const wb = XLSX.utils.book_new();
+  const safeSheet = sheetName.slice(0, 31) || 'Sheet1';
+  XLSX.utils.book_append_sheet(wb, ws, safeSheet);
+  const finalName = filename.endsWith('.xlsx') ? filename : `${filename}.xlsx`;
+  XLSX.writeFile(wb, finalName);
 }
 
 function splitCsvLines(text: string): string[][] {
@@ -93,6 +142,45 @@ export function parseCsvText(text: string): {
     const obj: Record<string, string> = {};
     normalizedHeaders.forEach((h, idx) => {
       if (h) obj[h] = (cols[idx] ?? '').trim();
+    });
+    rows.push(obj);
+  }
+  return { headers: normalizedHeaders, rows };
+}
+
+export async function parseSpreadsheetFile(file: File): Promise<{
+  headers: string[];
+  rows: Record<string, string>[];
+}> {
+  const lower = file.name.toLowerCase();
+  if (lower.endsWith('.csv') || lower.endsWith('.txt')) {
+    const text = await file.text();
+    return parseCsvText(text);
+  }
+
+  const buffer = await file.arrayBuffer();
+  const wb = XLSX.read(buffer, { type: 'array' });
+  const firstSheet = wb.SheetNames[0];
+  if (!firstSheet) return { headers: [], rows: [] };
+  const ws = wb.Sheets[firstSheet];
+  const matrix = XLSX.utils.sheet_to_json<unknown[]>(ws, {
+    header: 1,
+    defval: '',
+    raw: false,
+  });
+  if (!matrix || matrix.length === 0) return { headers: [], rows: [] };
+
+  const rawHeaders = (matrix[0] || []).map((h) => String(h ?? '').trim());
+  const normalizedHeaders = rawHeaders.map((h) => h.toLowerCase().replace(/\s+/g, ''));
+
+  const rows: Record<string, string>[] = [];
+  for (let i = 1; i < matrix.length; i++) {
+    const cols = matrix[i] || [];
+    const strCols = cols.map((c) => String(c ?? '').trim());
+    if (!strCols.some((c) => c !== '')) continue;
+    const obj: Record<string, string> = {};
+    normalizedHeaders.forEach((h, idx) => {
+      if (h) obj[h] = strCols[idx] ?? '';
     });
     rows.push(obj);
   }

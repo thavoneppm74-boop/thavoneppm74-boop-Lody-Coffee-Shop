@@ -22,6 +22,7 @@ export type PermissionAction = 'view' | 'create' | 'edit' | 'delete' | 'export';
 export type PermissionsMap = Partial<Record<ModuleKey, Partial<Record<PermissionAction, boolean>>>>;
 
 export type AppView =
+  | 'home'
   | 'storefront'
   | 'customer_display'
   | 'tables_display'
@@ -96,6 +97,14 @@ export interface ManagerPinConfig {
   discountThresholdPct?: number;
 }
 
+export interface VoiceAssistantConfig {
+  assistantName: string;
+  voiceGender: 'female' | 'male';
+  voiceName: 'Zephyr' | 'Kore' | 'Puck' | 'Charon' | 'Fenrir';
+  micDistance: 'close' | 'medium' | 'far';
+  quotaSaverMode?: boolean;
+}
+
 export interface BusinessSettings {
   id: string;
   businessName: string;
@@ -116,6 +125,7 @@ export interface BusinessSettings {
   loyaltyConfig?: LoyaltyConfig;
   printerConfig?: PrinterConfig;
   managerPinConfig?: ManagerPinConfig;
+  voiceAssistantConfig?: VoiceAssistantConfig;
   updatedByUid: string;
   createdAt?: FirestoreTime;
   updatedAt?: FirestoreTime;

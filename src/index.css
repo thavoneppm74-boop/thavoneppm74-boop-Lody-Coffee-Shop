@@ -233,6 +233,15 @@ html[data-laptop-scale="1"] .tables-card-grid {
   grid-template-columns: repeat(4, minmax(0, 1fr)) !important;
 }
 
+/* Home Launcher rich gradient & glossy dark card surfaces */
+.home-launcher-bg {
+  background: linear-gradient(135deg, #DDA575 0%, #CB895A 38%, #B26F4C 74%, #8E5F4C 100%);
+}
+
+.home-dark-card {
+  background: linear-gradient(145deg, #2D3630 0%, #1B241E 52%, #0C120E 100%);
+}
+
 /* Print Styles */
 @media print {
   body {

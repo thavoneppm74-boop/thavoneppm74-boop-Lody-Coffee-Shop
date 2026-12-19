@@ -5,6 +5,7 @@ import {
   ChefHat,
   Coffee,
   Globe,
+  LayoutGrid,
   LogOut,
   Monitor,
   Package,
@@ -23,6 +24,7 @@ import { useCafe } from '../context/CafeContext';
 import { BrandLogo } from './BrandLogo';
 import { HorizontalScrollStrip } from './HorizontalScrollStrip';
 import { OrderAlertCenter } from './OrderAlertCenter';
+import { VoiceHeaderButton } from './VoiceCounterAssistant';
 import {
   CustomerDisplayLauncherModal,
   DisplayScreenPreset,
@@ -32,6 +34,7 @@ import { LABELS, MODULE_LABELS, ROLE_LABELS, tr } from '../constants/i18n';
 interface Props {
   activeView: AppView;
   onSelectView: (view: AppView) => void;
+  onGoHome?: () => void;
   onNavigateAlert?: (target: AlertJumpTarget) => void;
   children: React.ReactNode;
 }
@@ -91,6 +94,7 @@ const MenuToggleIcon: React.FC<{ isOpen: boolean; className?: string }> = ({
 export const LayoutShell: React.FC<Props> = ({
   activeView,
   onSelectView,
+  onGoHome,
   onNavigateAlert,
   children,
 }) => {
@@ -265,8 +269,19 @@ export const LayoutShell: React.FC<Props> = ({
       {/* Persistent Sticky Top Header (Brand logo, title, and icon-only menu toggle stay pinned at all times) */}
       <header className="sticky top-0 z-30 bg-white/95 backdrop-blur border-b border-[#E5DFD3] px-3 sm:px-5 h-14 flex items-center justify-between gap-3 flex-nowrap no-print">
         <div className="flex items-center gap-2 sm:gap-2.5 min-w-0 shrink-0">
-          {/* Shop Logo & Title — always pinned */}
-          <BrandLogo size="sm" />
+          {/* Shop Logo & Title — click to return to Home Launcher */}
+          {onGoHome ? (
+            <button
+              type="button"
+              onClick={onGoHome}
+              className="text-left rounded-lg hover:opacity-85 transition cursor-pointer shrink-0"
+              title={tr(language, 'ກັບໄປໜ້າຫຼັກ (Home Launcher)', 'Back to Home Launcher')}
+            >
+              <BrandLogo size="sm" />
+            </button>
+          ) : (
+            <BrandLogo size="sm" />
+          )}
 
           {/* Phone & Tablet drawer toggle button (immediately after shop title, transparent 3-line + >/< icon) */}
           <button
@@ -298,7 +313,7 @@ export const LayoutShell: React.FC<Props> = ({
           <div className="font-bold text-sm sm:text-base text-[#1A241E] whitespace-nowrap">
             {activeView === 'promotions'
               ? tr(language, 'ໂປຣໂມຊັ້ນ & ຄູປອງ', 'Promotions & Coupons')
-              : activeView !== 'storefront'
+              : activeView !== 'storefront' && activeView !== 'home'
                 ? MODULE_LABELS[activeView as ModuleKey]?.[language]
                 : ''}
           </div>
@@ -326,7 +341,23 @@ export const LayoutShell: React.FC<Props> = ({
         </div>
 
         <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 flex-1 justify-end">
-          <OrderAlertCenter onSelectView={onSelectView} onNavigateAlert={onNavigateAlert} />
+          {onGoHome && (
+            <button
+              type="button"
+              onClick={onGoHome}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-[#D6CEC0] bg-[#FAF7F2] text-xs font-bold text-[#14532D] hover:bg-[#EFE9DD] transition whitespace-nowrap shrink-0 cursor-pointer"
+              title={tr(language, 'ກັບໄປໜ້າຫຼັກ', 'Return to Home Launcher')}
+            >
+              <LayoutGrid className="w-3.5 h-3.5 shrink-0" />
+              <span className="hidden sm:inline">{tr(language, 'ໜ້າຫຼັກ', 'Home')}</span>
+            </button>
+          )}
+          <VoiceHeaderButton />
+          <OrderAlertCenter
+            onSelectView={onSelectView}
+            onNavigateAlert={onNavigateAlert}
+            mutedWhenHidden={activeView === 'home'}
+          />
           <HorizontalScrollStrip className="min-w-0 flex items-center py-0.5">
             <div className="flex items-center gap-1.5 sm:gap-2.5 ml-auto shrink-0">
               {branches.length > 0 && (

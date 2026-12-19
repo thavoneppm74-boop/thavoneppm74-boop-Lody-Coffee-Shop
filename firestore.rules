@@ -111,7 +111,7 @@ service cloud.firestore {
 
     function isValidBusinessSettings(d) {
       return d.keys().hasAll(['businessName', 'businessNameLo', 'baseCurrency', 'exchangeRates', 'taxRate', 'serviceChargeRate', 'updatedByUid', 'createdAt', 'updatedAt'])
-        && d.keys().hasOnly(['businessName', 'businessNameLo', 'tagline', 'taglineLo', 'heroSubtitle', 'heroSubtitleLo', 'heroImageUrl', 'ownerName', 'ownerEmail', 'baseCurrency', 'exchangeRates', 'taxRate', 'serviceChargeRate', 'posBillAutoHideMinutes', 'receiptFooter', 'loyaltyConfig', 'printerConfig', 'managerPinConfig', 'updatedByUid', 'createdAt', 'updatedAt'])
+        && d.keys().hasOnly(['businessName', 'businessNameLo', 'tagline', 'taglineLo', 'heroSubtitle', 'heroSubtitleLo', 'heroImageUrl', 'ownerName', 'ownerEmail', 'baseCurrency', 'exchangeRates', 'taxRate', 'serviceChargeRate', 'posBillAutoHideMinutes', 'receiptFooter', 'loyaltyConfig', 'printerConfig', 'managerPinConfig', 'voiceAssistantConfig', 'updatedByUid', 'createdAt', 'updatedAt'])
         && nonEmptyStr(d.businessName, 120)
         && nonEmptyStr(d.businessNameLo, 120)
         && (!('tagline' in d) || str(d.tagline, 200))
@@ -135,6 +135,7 @@ service cloud.firestore {
         && (!('loyaltyConfig' in d) || d.loyaltyConfig is map)
         && (!('printerConfig' in d) || d.printerConfig is map)
         && (!('managerPinConfig' in d) || d.managerPinConfig is map)
+        && (!('voiceAssistantConfig' in d) || d.voiceAssistantConfig is map)
         && isValidId(d.updatedByUid)
         && d.createdAt is timestamp
         && d.updatedAt is timestamp;
@@ -399,7 +400,7 @@ service cloud.firestore {
         && d.source in ['pos', 'online']
         && d.orderType in ['dine_in', 'takeaway', 'delivery']
         && (!('tableId' in d) || str(d.tableId, 64))
-        && (!('tableName' in d) || str(d.tableName, 60))
+        && (!('tableName' in d) || str(d.tableName, 80))
         && (!('guestCount' in d) || (num(d.guestCount) && d.guestCount >= 0 && d.guestCount <= 100))
         && (!('memberId' in d) || str(d.memberId, 64))
         && (!('memberName' in d) || str(d.memberName, 120))
@@ -782,7 +783,7 @@ service cloud.firestore {
     function canUpdateSettingsDoc(u) {
       return isOwnerDoc(u) || (
         hasPermInDoc(u, 'settings', 'edit') &&
-        incoming().diff(existing()).affectedKeys().hasOnly(['businessName', 'businessNameLo', 'tagline', 'taglineLo', 'heroSubtitle', 'heroSubtitleLo', 'heroImageUrl', 'receiptFooter', 'loyaltyConfig', 'updatedByUid', 'updatedAt'])
+        incoming().diff(existing()).affectedKeys().hasOnly(['businessName', 'businessNameLo', 'tagline', 'taglineLo', 'heroSubtitle', 'heroSubtitleLo', 'heroImageUrl', 'receiptFooter', 'loyaltyConfig', 'printerConfig', 'voiceAssistantConfig', 'updatedByUid', 'updatedAt'])
       );
     }
     function canUpdateBranchDoc(u) {
@@ -844,7 +845,7 @@ service cloud.firestore {
       );
     }
     function canReadIngredientDoc(u) {
-      return isOwnerDoc(u) || hasPermInDoc(u, 'inventory', 'view') || hasPermInDoc(u, 'recipes', 'view') || hasPermInDoc(u, 'pos', 'view') || hasPermInDoc(u, 'kds', 'view') || hasPermInDoc(u, 'dashboard', 'view') || hasPermInDoc(u, 'finance', 'view');
+      return isOwnerDoc(u) || hasPermInDoc(u, 'inventory', 'view') || hasPermInDoc(u, 'recipes', 'view') || hasPermInDoc(u, 'menu', 'view') || hasPermInDoc(u, 'pos', 'view') || hasPermInDoc(u, 'kds', 'view') || hasPermInDoc(u, 'dashboard', 'view') || hasPermInDoc(u, 'finance', 'view');
     }
     function canCreateIngredientDoc(u) {
       return isOwnerDoc(u) || hasPermInDoc(u, 'inventory', 'edit') || hasPermInDoc(u, 'inventory', 'create');
@@ -857,13 +858,13 @@ service cloud.firestore {
         (hasPermInDoc(u, 'kds', 'edit') && incoming().diff(existing()).affectedKeys().hasOnly(['kitchenStatus', 'updatedAt']));
     }
     function canReadStockTxDoc(u) {
-      return canAccessBranchDoc(u, existing().branchId) && (isOwnerDoc(u) || hasPermInDoc(u, 'inventory', 'view') || hasPermInDoc(u, 'finance', 'view') || hasPermInDoc(u, 'dashboard', 'view'));
+      return canAccessBranchDoc(u, existing().branchId) && (isOwnerDoc(u) || hasPermInDoc(u, 'inventory', 'view') || hasPermInDoc(u, 'recipes', 'view') || hasPermInDoc(u, 'menu', 'view') || hasPermInDoc(u, 'finance', 'view') || hasPermInDoc(u, 'dashboard', 'view'));
     }
     function canCreateStockTxDoc(u) {
       return canAccessBranchDoc(u, incoming().branchId) && (isOwnerDoc(u) || hasPermInDoc(u, 'inventory', 'edit') || hasPermInDoc(u, 'inventory', 'create') || hasPermInDoc(u, 'finance', 'create') || hasPermInDoc(u, 'pos', 'edit') || hasPermInDoc(u, 'pos', 'create') || hasPermInDoc(u, 'pos', 'delete') || hasPermInDoc(u, 'finance', 'delete'));
     }
     function canReadTableDoc(u) {
-      return canAccessBranchDoc(u, existing().branchId) && (isOwnerDoc(u) || hasPermInDoc(u, 'tables', 'view') || hasPermInDoc(u, 'pos', 'view'));
+      return canAccessBranchDoc(u, existing().branchId) && (isOwnerDoc(u) || hasPermInDoc(u, 'tables', 'view') || hasPermInDoc(u, 'pos', 'view') || hasPermInDoc(u, 'kds', 'view') || hasPermInDoc(u, 'online_orders', 'view') || hasPermInDoc(u, 'dashboard', 'view'));
     }
     function canCreateTableDoc(u) {
       return canAccessBranchDoc(u, incoming().branchId) && (isOwnerDoc(u) || hasPermInDoc(u, 'tables', 'edit') || hasPermInDoc(u, 'tables', 'create'));
@@ -887,7 +888,7 @@ service cloud.firestore {
         ((hasPermInDoc(u, 'pos', 'create') || hasPermInDoc(u, 'pos', 'edit') || hasPermInDoc(u, 'pos', 'delete') || hasPermInDoc(u, 'finance', 'edit') || hasPermInDoc(u, 'online_orders', 'edit')) && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']));
     }
     function canListReservationDoc(u) {
-      return canAccessBranchDoc(u, existing().branchId) && (isOwnerDoc(u) || hasPermInDoc(u, 'tables', 'view') || hasPermInDoc(u, 'pos', 'view') || hasPermInDoc(u, 'online_orders', 'view'));
+      return canAccessBranchDoc(u, existing().branchId) && (isOwnerDoc(u) || hasPermInDoc(u, 'tables', 'view') || hasPermInDoc(u, 'pos', 'view') || hasPermInDoc(u, 'online_orders', 'view') || hasPermInDoc(u, 'dashboard', 'view'));
     }
     function canUpdateReservationDoc(u) {
       return canAccessBranchDoc(u, existing().branchId) && (
@@ -900,7 +901,7 @@ service cloud.firestore {
         ((hasPermInDoc(u, 'tables', 'edit') || hasPermInDoc(u, 'pos', 'edit') || hasPermInDoc(u, 'pos', 'create') || hasPermInDoc(u, 'online_orders', 'edit')) && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'date', 'time', 'guests', 'updatedAt']));
     }
     function canReadOrderDoc(u) {
-      return canAccessBranchDoc(u, existing().branchId) && (isOwnerDoc(u) || hasPermInDoc(u, 'pos', 'view') || hasPermInDoc(u, 'dashboard', 'view') || hasPermInDoc(u, 'finance', 'view'));
+      return canAccessBranchDoc(u, existing().branchId) && (isOwnerDoc(u) || hasPermInDoc(u, 'pos', 'view') || hasPermInDoc(u, 'kds', 'view') || hasPermInDoc(u, 'dashboard', 'view') || hasPermInDoc(u, 'finance', 'view'));
     }
     function canCreateOrderDoc(u) {
       return canAccessBranchDoc(u, incoming().branchId) && (isOwnerDoc(u) || hasPermInDoc(u, 'pos', 'create') || hasPermInDoc(u, 'pos', 'edit') || hasPermInDoc(u, 'online_orders', 'edit') || hasPermInDoc(u, 'tables', 'edit'));
@@ -944,7 +945,7 @@ service cloud.firestore {
       );
     }
     function canReadKitchenTicketDoc(u) {
-      return canAccessBranchDoc(u, existing().branchId) && (isOwnerDoc(u) || hasPermInDoc(u, 'kds', 'view') || hasPermInDoc(u, 'pos', 'view') || hasPermInDoc(u, 'online_orders', 'view'));
+      return canAccessBranchDoc(u, existing().branchId) && (isOwnerDoc(u) || hasPermInDoc(u, 'kds', 'view') || hasPermInDoc(u, 'pos', 'view') || hasPermInDoc(u, 'tables', 'view') || hasPermInDoc(u, 'online_orders', 'view') || hasPermInDoc(u, 'dashboard', 'view'));
     }
     function canCreateKitchenTicketDoc(u) {
       return canAccessBranchDoc(u, incoming().branchId) && (isOwnerDoc(u) || hasPermInDoc(u, 'pos', 'create') || hasPermInDoc(u, 'pos', 'edit') || hasPermInDoc(u, 'kds', 'create') || hasPermInDoc(u, 'online_orders', 'edit'));
@@ -1013,7 +1014,7 @@ service cloud.firestore {
       );
     }
     function canReadEmployeeDoc(u) {
-      return canAccessBranchDoc(u, existing().branchId) && hasPermDoc(u, 'employees', 'view');
+      return canAccessBranchDoc(u, existing().branchId) && (hasPermDoc(u, 'employees', 'view') || hasPermInDoc(u, 'finance', 'view'));
     }
     function canCreateEmployeeDoc(u) {
       return canAccessBranchDoc(u, incoming().branchId) && (isOwnerDoc(u) || hasPermInDoc(u, 'employees', 'edit') || hasPermInDoc(u, 'employees', 'create'));
@@ -1062,7 +1063,7 @@ service cloud.firestore {
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
       allow update: if isValidId(settingId) && isValidBusinessSettings(incoming())
-        && incoming().createdAt == existing().createdAt
+        && (!('createdAt' in existing()) || incoming().createdAt == existing().createdAt)
         && incoming().updatedByUid == request.auth.uid
         && incoming().updatedAt == request.time
         && (isBootstrappedOwner() || (isVerified() && userDocExists() && canUpdateSettingsDoc(userDoc())));

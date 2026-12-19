@@ -64,12 +64,17 @@ interface AlertItem {
 interface Props {
   onSelectView: (view: AppView) => void;
   onNavigateAlert?: (target: AlertJumpTarget) => void;
+  mutedWhenHidden?: boolean;
 }
 
 const TOAST_TTL_MS = 10000;
 const MAX_HISTORY = 15;
 
-export const OrderAlertCenter: React.FC<Props> = ({ onSelectView, onNavigateAlert }) => {
+export const OrderAlertCenter: React.FC<Props> = ({
+  onSelectView,
+  onNavigateAlert,
+  mutedWhenHidden = false,
+}) => {
   const {
     language,
     activeBranchId,
@@ -92,6 +97,8 @@ export const OrderAlertCenter: React.FC<Props> = ({ onSelectView, onNavigateAler
   prefsRef.current = prefs;
   const languageRef = useRef(language);
   languageRef.current = language;
+  const mutedWhenHiddenRef = useRef(mutedWhenHidden);
+  mutedWhenHiddenRef.current = mutedWhenHidden;
 
   // Baseline tracking per branch so initial snapshot / branch switches never spam sounds
   const trackedBranchRef = useRef<string>('');
@@ -182,8 +189,10 @@ export const OrderAlertCenter: React.FC<Props> = ({ onSelectView, onNavigateAler
     playKind: 'kds' | 'online' | 'reservation' | 'ready' | 'silent',
     skipSound = false
   ) => {
-    setToasts((prev) => [alert, ...prev].slice(0, 4));
     setHistory((prev) => [alert, ...prev].slice(0, MAX_HISTORY));
+    if (mutedWhenHiddenRef.current) return;
+
+    setToasts((prev) => [alert, ...prev].slice(0, 4));
 
     window.setTimeout(() => {
       setToasts((prev) => prev.filter((t) => t.id !== alert.id));

@@ -22,7 +22,14 @@ import {
   where,
   writeBatch,
 } from 'firebase/firestore';
-import { auth, db, googleProvider } from '../lib/firebase';
+import {
+  OperationType,
+  auth,
+  db,
+  googleProvider,
+  handleFirestoreError,
+  reportFirestoreError,
+} from '../lib/firebase';
 import {
   Account,
   AuditLog,
@@ -634,7 +641,9 @@ export const CafeProvider: React.FC<{ children: React.ReactNode }> = ({ children
             });
           }
         },
-        () => {}
+        (err) => {
+          reportFirestoreError(err, OperationType.GET, `businessSettings/${SETTINGS_DOC_ID}`);
+        }
       )
     );
 
@@ -652,7 +661,9 @@ export const CafeProvider: React.FC<{ children: React.ReactNode }> = ({ children
             );
           }
         },
-        () => {}
+        (err) => {
+          reportFirestoreError(err, OperationType.LIST, 'branches');
+        }
       )
     );
 
@@ -665,7 +676,9 @@ export const CafeProvider: React.FC<{ children: React.ReactNode }> = ({ children
             .sort((a, b) => (a.sortOrder || 0) - (b.sortOrder || 0));
           setCategories(list);
         },
-        () => {}
+        (err) => {
+          reportFirestoreError(err, OperationType.LIST, 'categories');
+        }
       )
     );
 
@@ -677,7 +690,9 @@ export const CafeProvider: React.FC<{ children: React.ReactNode }> = ({ children
             snap.docs.map((d) => ({ ...(d.data() as Omit<ModifierGroup, 'id'>), id: d.id }))
           );
         },
-        () => {}
+        (err) => {
+          reportFirestoreError(err, OperationType.LIST, 'modifierGroups');
+        }
       )
     );
 
@@ -690,7 +705,9 @@ export const CafeProvider: React.FC<{ children: React.ReactNode }> = ({ children
             .sort((a, b) => a.name.localeCompare(b.name));
           setProducts(list);
         },
-        () => {}
+        (err) => {
+          reportFirestoreError(err, OperationType.LIST, 'products');
+        }
       )
     );
 
@@ -702,7 +719,9 @@ export const CafeProvider: React.FC<{ children: React.ReactNode }> = ({ children
             snap.docs.map((d) => ({ ...(d.data() as Omit<Promotion, 'id'>), id: d.id }))
           );
         },
-        () => {}
+        (err) => {
+          reportFirestoreError(err, OperationType.LIST, 'promotions');
+        }
       )
     );
 
@@ -715,7 +734,9 @@ export const CafeProvider: React.FC<{ children: React.ReactNode }> = ({ children
             .sort((a, b) => a.code.localeCompare(b.code));
           setPublicTables(list);
         },
-        () => {}
+        (err) => {
+          reportFirestoreError(err, OperationType.LIST, 'publicTables');
+        }
       )
     );
 
@@ -727,7 +748,9 @@ export const CafeProvider: React.FC<{ children: React.ReactNode }> = ({ children
             snap.docs.map((d) => ({ ...(d.data() as Omit<PublicTableSlot, 'id'>), id: d.id }))
           );
         },
-        () => {}
+        (err) => {
+          reportFirestoreError(err, OperationType.LIST, 'publicTableSlots');
+        }
       )
     );
 
@@ -1070,7 +1093,7 @@ export const CafeProvider: React.FC<{ children: React.ReactNode }> = ({ children
             setter(list);
           },
           (err) => {
-            console.warn(`[Firestore] Listener ${colName}:`, err.message);
+            reportFirestoreError(err, OperationType.LIST, colName);
           }
         )
       );
@@ -1185,7 +1208,9 @@ export const CafeProvider: React.FC<{ children: React.ReactNode }> = ({ children
               snap.docs.map((d) => ({ ...(d.data() as UserProfile), uid: d.id }))
             );
           },
-          () => {}
+          (err) => {
+            reportFirestoreError(err, OperationType.LIST, 'users');
+          }
         )
       );
       unsubs.push(
@@ -1196,7 +1221,9 @@ export const CafeProvider: React.FC<{ children: React.ReactNode }> = ({ children
               snap.docs.map((d) => ({ ...(d.data() as Omit<StaffInvite, 'id'>), id: d.id }))
             );
           },
-          () => {}
+          (err) => {
+            reportFirestoreError(err, OperationType.LIST, 'staffInvites');
+          }
         )
       );
       subscribeCol<AuditLog>('auditLogs', setAuditLogs, false, (a, b) =>
@@ -1509,7 +1536,15 @@ export const CafeProvider: React.FC<{ children: React.ReactNode }> = ({ children
         }
       }
 
-      await batch.commit();
+      try {
+        await batch.commit();
+      } catch (err) {
+        handleFirestoreError(
+          err,
+          existing ? OperationType.UPDATE : OperationType.CREATE,
+          `orders/${orderId}`
+        );
+      }
       return orderId;
     },
     [firebaseUser, orders, settings.baseCurrency, settings.exchangeRates, tables, calcTotalsFromCart]
@@ -1830,7 +1865,11 @@ export const CafeProvider: React.FC<{ children: React.ReactNode }> = ({ children
         }
       }
 
-      await batch.commit();
+      try {
+        await batch.commit();
+      } catch (err) {
+        handleFirestoreError(err, OperationType.WRITE, `orders/${order.id}`);
+      }
 
       if (orderStatus === 'completed') {
         void deductStockForOrder(order);
@@ -1926,7 +1965,11 @@ export const CafeProvider: React.FC<{ children: React.ReactNode }> = ({ children
         });
       }
 
-      await batch.commit();
+      try {
+        await batch.commit();
+      } catch (err) {
+        handleFirestoreError(err, OperationType.UPDATE, `orders/${order.id}`);
+      }
       void writeAudit(
         'credit_repayment',
         'order',
@@ -1966,7 +2009,11 @@ export const CafeProvider: React.FC<{ children: React.ReactNode }> = ({ children
           updatedAt: serverTimestamp(),
         });
       }
-      await batch.commit();
+      try {
+        await batch.commit();
+      } catch (err) {
+        handleFirestoreError(err, OperationType.UPDATE, `orders/${orderId}`);
+      }
       void writeAudit('cancel_order', 'order', orderId, reason || 'Cancelled', order.branchId);
     },
     [firebaseUser, orders, writeAudit]
@@ -2892,14 +2939,22 @@ export const CafeProvider: React.FC<{ children: React.ReactNode }> = ({ children
         sortOrder: Number(input.sortOrder) || 0,
         isActive: Boolean(input.isActive),
       });
-      if (existing) {
-        await updateDoc(doc(db, 'categories', id), { ...payload, updatedAt: serverTimestamp() });
-      } else {
-        await setDoc(doc(db, 'categories', id), {
-          ...payload,
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        });
+      try {
+        if (existing) {
+          await updateDoc(doc(db, 'categories', id), { ...payload, updatedAt: serverTimestamp() });
+        } else {
+          await setDoc(doc(db, 'categories', id), {
+            ...payload,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        }
+      } catch (err) {
+        handleFirestoreError(
+          err,
+          existing ? OperationType.UPDATE : OperationType.CREATE,
+          `categories/${id}`
+        );
       }
       return id;
     },
@@ -3056,14 +3111,22 @@ export const CafeProvider: React.FC<{ children: React.ReactNode }> = ({ children
         showOnline: Boolean(input.showOnline),
         isActive: Boolean(input.isActive),
       });
-      if (existing) {
-        await updateDoc(doc(db, 'products', id), { ...payload, updatedAt: serverTimestamp() });
-      } else {
-        await setDoc(doc(db, 'products', id), {
-          ...payload,
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        });
+      try {
+        if (existing) {
+          await updateDoc(doc(db, 'products', id), { ...payload, updatedAt: serverTimestamp() });
+        } else {
+          await setDoc(doc(db, 'products', id), {
+            ...payload,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        }
+      } catch (err) {
+        handleFirestoreError(
+          err,
+          existing ? OperationType.UPDATE : OperationType.CREATE,
+          `products/${id}`
+        );
       }
       return id;
     },
@@ -4128,20 +4191,26 @@ export const CafeProvider: React.FC<{ children: React.ReactNode }> = ({ children
     async (patch: Partial<BusinessSettings>) => {
       if (!firebaseUser) throw new Error('Not signed in');
       const ref = doc(db, 'businessSettings', SETTINGS_DOC_ID);
-      const snap = await getDoc(ref);
-      const merged = stripUndefinedDeep({
-        ...settings,
-        ...patch,
-        updatedByUid: firebaseUser.uid,
-        updatedAt: serverTimestamp(),
-      });
-      delete (merged as { id?: string }).id;
-      if (snap.exists()) {
-        await updateDoc(ref, merged);
-      } else {
-        await setDoc(ref, { ...merged, createdAt: serverTimestamp() });
+      try {
+        const snap = await getDoc(ref);
+        const existingData = snap.exists() ? snap.data() : undefined;
+        const merged = stripUndefinedDeep({
+          ...settings,
+          ...patch,
+          createdAt: existingData?.createdAt || settings.createdAt || serverTimestamp(),
+          updatedByUid: firebaseUser.uid,
+          updatedAt: serverTimestamp(),
+        });
+        delete (merged as { id?: string }).id;
+        if (snap.exists()) {
+          await updateDoc(ref, merged);
+        } else {
+          await setDoc(ref, { ...merged, createdAt: serverTimestamp() });
+        }
+        void writeAudit('update_settings', 'businessSettings', SETTINGS_DOC_ID, 'Updated business settings');
+      } catch (err) {
+        handleFirestoreError(err, OperationType.WRITE, `businessSettings/${SETTINGS_DOC_ID}`);
       }
-      void writeAudit('update_settings', 'businessSettings', SETTINGS_DOC_ID, 'Updated business settings');
     },
     [firebaseUser, settings, writeAudit]
   );

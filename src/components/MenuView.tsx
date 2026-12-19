@@ -23,7 +23,7 @@ import { Category, ModifierGroup, ModifierOption, Product, StationType } from '.
 import { convertFromBase, DEFAULT_EXCHANGE_RATES, formatMoney } from '../utils/cafeMath';
 import { STATION_LABELS, tr } from '../constants/i18n';
 import { compressImageFile } from '../utils/imageHelper';
-import { downloadCsv, parseCsvText } from '../utils/csvHelper';
+import { downloadCsv, downloadExcel, parseCsvText, parseSpreadsheetFile } from '../utils/csvHelper';
 import { HorizontalScrollStrip } from './HorizontalScrollStrip';
 import { autoSuggestEnFromLo, syncEnFromLo } from '../utils/laoAutoFill';
 import {
@@ -679,21 +679,27 @@ export const MenuView: React.FC<Props> = ({ onOpenRecipe }) => {
   };
 
   const handleExportModifiersCsv = () => {
+    const hasLaoScript = (s: string) => /[\u0E80-\u0EFF]/.test(s);
     const headers = [
-      'no',
-      'groupNameLo',
-      'groupNameEn',
-      'required',
-      'multiSelect',
-      'optionNameLo',
-      'optionNameEn',
-      'priceDelta',
+      'ລຳດັບ / No.',
+      'ຫົວຂໍ້ (ລາວ) / Group Title (LA)',
+      'ຫົວຂໍ້ (ອັງກິດ) / Group Title (EN)',
+      'ບັງຄັບເລືອກ / Required (true/false)',
+      'ເລືອກໄດ້ຫຼາຍອັນ / Multi-Select (true/false)',
+      'ຕົວເລືອກ (ລາວ) / Option Name (LA)',
+      'ຕົວເລືອກ (ອັງກິດ) / Option Name (EN)',
+      'ລາຄາເພີ່ມ (₭) / Extra Price (LAK)',
     ];
     const rows: Array<Array<unknown>> = [];
     let rowNo = 1;
     modifierGroups.forEach((g) => {
-      const gLo = g.nameLo || g.name || '';
-      const gEn = g.name || autoSuggestEnFromLo(gLo) || gLo;
+      const gLo = (g.nameLo || g.name || '').trim();
+      const rawGEn = (g.name || '').trim();
+      const gEn =
+        rawGEn && !hasLaoScript(rawGEn)
+          ? rawGEn
+          : autoSuggestEnFromLo(gLo) || rawGEn || gLo;
+
       if (!g.options || g.options.length === 0) {
         rows.push([
           rowNo++,
@@ -707,9 +713,15 @@ export const MenuView: React.FC<Props> = ({ onOpenRecipe }) => {
         ]);
         return;
       }
+
       g.options.forEach((opt) => {
-        const oLo = opt.nameLo || opt.name || '';
-        const oEn = opt.name || autoSuggestEnFromLo(oLo) || oLo;
+        const oLo = (opt.nameLo || opt.name || '').trim();
+        const rawOEn = (opt.name || '').trim();
+        const oEn =
+          rawOEn && !hasLaoScript(rawOEn)
+            ? rawOEn
+            : autoSuggestEnFromLo(oLo) || rawOEn || oLo;
+
         rows.push([
           rowNo++,
           gLo,
@@ -718,48 +730,96 @@ export const MenuView: React.FC<Props> = ({ onOpenRecipe }) => {
           g.multiSelect ? 'true' : 'false',
           oLo,
           oEn,
-          opt.priceDelta ?? 0,
+          Number(opt.priceDelta ?? 0) || 0,
         ]);
       });
     });
-    downloadCsv(`modifiers_${new Date().toISOString().slice(0, 10)}.csv`, headers, rows);
+    downloadExcel(
+      `modifiers_${new Date().toISOString().slice(0, 10)}.xlsx`,
+      'Modifiers',
+      headers,
+      rows,
+      {
+        colWidths: [14, 28, 28, 28, 30, 28, 28, 26],
+        numberCols: [0, 7],
+      }
+    );
   };
 
   const handleDownloadModifiersTemplate = () => {
     const headers = [
-      'groupNameLo',
-      'groupNameEn',
-      'required',
-      'multiSelect',
-      'optionNameLo',
-      'optionNameEn',
-      'priceDelta',
+      'ລຳດັບ / No.',
+      'ຫົວຂໍ້ (ລາວ) / Group Title (LA)',
+      'ຫົວຂໍ້ (ອັງກິດ) / Group Title (EN)',
+      'ບັງຄັບເລືອກ / Required (true/false)',
+      'ເລືອກໄດ້ຫຼາຍອັນ / Multi-Select (true/false)',
+      'ຕົວເລືອກ (ລາວ) / Option Name (LA)',
+      'ຕົວເລືອກ (ອັງກິດ) / Option Name (EN)',
+      'ລາຄາເພີ່ມ (₭) / Extra Price (LAK)',
     ];
     const rows = [
-      ['ລະດັບຄວາມຫວານ', 'Sweetness', 'true', 'false', 'ບໍ່ຫວານ 0%', '0% No Sugar', 0],
-      ['ລະດັບຄວາມຫວານ', 'Sweetness', 'true', 'false', 'ຫວານໜ້ອຍ 25%', '25% Less Sweet', 0],
-      ['ລະດັບຄວາມຫວານ', 'Sweetness', 'true', 'false', 'ຫວານກາງ 50%', '50% Half Sweet', 0],
-      ['ລະດັບຄວາມຫວານ', 'Sweetness', 'true', 'false', 'ຫວານປົກກະຕິ 100%', '100% Normal', 0],
-      ['ຂະໜາດຈອກ', 'Cup Size', 'true', 'false', 'ນ້ອຍ (S)', 'Small (S)', 0],
-      ['ຂະໜາດຈອກ', 'Cup Size', 'true', 'false', 'ກາງ (M)', 'Medium (M)', 5000],
-      ['ຂະໜາດຈອກ', 'Cup Size', 'true', 'false', 'ໃຫຍ່ (L)', 'Large (L)', 10000],
-      ['ເພີ່ມພິເສດ', 'Add-ons / Extras', 'false', 'true', 'ເພີ່ມຊັອດກາເຟ', 'Extra Espresso Shot', 10000],
-      ['ເພີ່ມພິເສດ', 'Add-ons / Extras', 'false', 'true', 'ເພີ່ມໄຂ່ມຸກ', 'Boba Pearls', 8000],
+      [1, 'ຂະໜາດຈອກ', 'Cup Size', 'true', 'false', 'ນ້ອຍ (S)', 'Small (S)', 0],
+      [2, 'ຂະໜາດຈອກ', 'Cup Size', 'true', 'false', 'ກາງ (M)', 'Medium (M)', 5000],
+      [3, 'ຂະໜາດຈອກ', 'Cup Size', 'true', 'false', 'ໃຫຍ່ (L)', 'Large (L)', 10000],
+      [4, 'ລະດັບຄວາມຫວານ', 'Sweetness', 'true', 'false', 'ບໍ່ຫວານ 0%', '0% No Sugar', 0],
+      [5, 'ລະດັບຄວາມຫວານ', 'Sweetness', 'true', 'false', 'ຫວານໜ້ອຍ 25%', '25% Less Sweet', 0],
+      [6, 'ລະດັບຄວາມຫວານ', 'Sweetness', 'true', 'false', 'ຫວານກາງ 50%', '50% Half Sweet', 0],
+      [7, 'ລະດັບຄວາມຫວານ', 'Sweetness', 'true', 'false', 'ຫວານປົກກະຕິ 100%', '100% Normal', 0],
+      [8, 'ເພີ່ມພິເສດ', 'Add-ons / Extras', 'false', 'true', 'ເພີ່ມຊັອດກາເຟ', 'Extra Espresso Shot', 10000],
+      [9, 'ເພີ່ມພິເສດ', 'Add-ons / Extras', 'false', 'true', 'ເພີ່ມໄຂ່ມຸກ', 'Boba Pearls', 8000],
     ];
-    downloadCsv('modifiers_import_template.csv', headers, rows);
+    downloadExcel('modifiers_import_template.xlsx', 'Modifiers', headers, rows, {
+      colWidths: [14, 28, 28, 28, 30, 28, 28, 26],
+      numberCols: [0, 7],
+    });
   };
 
   const handleModCsvPick = async (file: File | undefined) => {
     if (!file) return;
     setModCsvFileName(file.name);
-    const text = await file.text();
-    const { rows } = parseCsvText(text);
+    const { rows } = await parseSpreadsheetFile(file);
     const parseBool = (v: string | undefined, def: boolean) => {
       if (!v) return def;
       const l = v.trim().toLowerCase();
-      if (l === 'false' || l === '0' || l === 'no' || l === 'ບໍ່') return false;
-      if (l === 'true' || l === '1' || l === 'yes' || l === 'ແມ່ນ') return true;
+      if (
+        l === 'false' ||
+        l === '0' ||
+        l === 'no' ||
+        l === 'n' ||
+        l === 'ບໍ່' ||
+        l === 'ບໍ່ບັງຄັບ' ||
+        l === 'ບໍ່ໄດ້'
+      ) {
+        return false;
+      }
+      if (
+        l === 'true' ||
+        l === '1' ||
+        l === 'yes' ||
+        l === 'y' ||
+        l === 'ແມ່ນ' ||
+        l === 'ບັງຄັບ' ||
+        l === 'ໄດ້'
+      ) {
+        return true;
+      }
       return def;
+    };
+
+    const pickVal = (
+      row: Record<string, string>,
+      exactKeys: string[],
+      predicate?: (key: string) => boolean
+    ): string => {
+      for (const k of exactKeys) {
+        if (row[k] !== undefined && row[k] !== '') return row[k];
+      }
+      if (predicate) {
+        for (const [k, v] of Object.entries(row)) {
+          if (v !== '' && predicate(k)) return v;
+        }
+      }
+      return '';
     };
 
     const groupedMap = new Map<
@@ -773,33 +833,104 @@ export const MenuView: React.FC<Props> = ({ onOpenRecipe }) => {
       }
     >();
 
-    rows.forEach((r) => {
-      const rawGroupLo =
-        r.groupnamelo ||
-        r['group_name_lo'] ||
-        r.namelo ||
-        r['name_lo'] ||
-        r['ຊື່ກຸ່ມ'] ||
-        r['ກຸ່ມ'] ||
-        r.group ||
-        '';
-      const rawGroupEn =
-        r.groupnameen ||
-        r.groupname ||
-        r['group_name_en'] ||
-        r.nameen ||
-        r['name_en'] ||
-        r.name ||
-        '';
+    let lastGroup: { nameLo: string; name: string; required: boolean; multiSelect: boolean } | null =
+      null;
 
-      const gLo = (rawGroupLo || rawGroupEn).trim();
-      const gEn = (rawGroupEn || autoSuggestEnFromLo(gLo) || gLo).trim();
+    rows.forEach((r) => {
+      const rawGroupLo = pickVal(
+        r,
+        [
+          'ຫົວຂໍ້(ລາວ)/grouptitle(la)',
+          'groupnamelo',
+          'group_name_lo',
+          'namelo',
+          'name_lo',
+          'ຊື່ກຸ່ມ',
+          'ກຸ່ມ',
+          'group',
+        ],
+        (k) =>
+          (k.includes('ຫົວຂໍ້') && k.includes('ລາວ')) ||
+          (k.includes('grouptitle') && k.includes('(la)')) ||
+          (k.includes('groupname') && k.includes('lo'))
+      );
+      const rawGroupEn = pickVal(
+        r,
+        [
+          'ຫົວຂໍ້(ອັງກິດ)/grouptitle(en)',
+          'groupnameen',
+          'groupname',
+          'group_name_en',
+          'nameen',
+          'name_en',
+          'name',
+        ],
+        (k) =>
+          (k.includes('ຫົວຂໍ້') && k.includes('ອັງກິດ')) ||
+          (k.includes('grouptitle') && k.includes('(en)')) ||
+          (k.includes('groupname') && k.includes('en'))
+      );
+
+      const rawOptLo = pickVal(
+        r,
+        [
+          'ຕົວເລືອກ(ລາວ)/optionname(la)',
+          'optionnamelo',
+          'option_name_lo',
+          'optionlo',
+          'option_lo',
+          'ຕົວເລືອກ',
+          'option',
+        ],
+        (k) =>
+          (k.includes('ຕົວເລືອກ') && k.includes('ລາວ')) ||
+          (k.includes('optionname') && k.includes('(la)')) ||
+          (k.includes('optionname') && k.includes('lo'))
+      );
+      const rawOptEn = pickVal(
+        r,
+        [
+          'ຕົວເລືອກ(ອັງກິດ)/optionname(en)',
+          'optionnameen',
+          'optionname',
+          'option_name_en',
+          'optionen',
+          'option_en',
+        ],
+        (k) =>
+          (k.includes('ຕົວເລືອກ') && k.includes('ອັງກິດ')) ||
+          (k.includes('optionname') && k.includes('(en)')) ||
+          (k.includes('optionname') && k.includes('en'))
+      );
+
+      let gLo = (rawGroupLo || rawGroupEn).trim();
+      let gEn = (rawGroupEn || autoSuggestEnFromLo(gLo) || gLo).trim();
+
+      const reqStr = pickVal(
+        r,
+        ['ບັງຄັບເລືອກ/required(true/false)', 'required', 'ບັງຄັບ'],
+        (k) => k.includes('required') || k.includes('ບັງຄັບ')
+      );
+      const multiStr = pickVal(
+        r,
+        ['ເລືອກໄດ້ຫຼາຍອັນ/multi-select(true/false)', 'multiselect', 'multi_select', 'ຫຼາຍອັນ'],
+        (k) => k.includes('multiselect') || k.includes('multi-select') || k.includes('ຫຼາຍອັນ')
+      );
+
+      let req = parseBool(reqStr, false);
+      let multi = parseBool(multiStr, false);
+
+      if (!gLo && !gEn && (rawOptLo || rawOptEn) && lastGroup) {
+        gLo = lastGroup.nameLo;
+        gEn = lastGroup.name;
+        req = reqStr ? req : lastGroup.required;
+        multi = multiStr ? multi : lastGroup.multiSelect;
+      }
+
       if (!gLo && !gEn) return;
+      lastGroup = { nameLo: gLo, name: gEn, required: req, multiSelect: multi };
 
       const key = (gLo || gEn).toLowerCase();
-      const req = parseBool(r.required || r['ບັງຄັບ'], false);
-      const multi = parseBool(r.multiselect || r['multi_select'] || r['ຫຼາຍອັນ'], false);
-
       let groupEntry = groupedMap.get(key);
       if (!groupEntry) {
         groupEntry = {
@@ -816,30 +947,17 @@ export const MenuView: React.FC<Props> = ({ onOpenRecipe }) => {
         groupEntry.multiSelect = groupEntry.multiSelect || multi;
       }
 
-      const rawOptLo =
-        r.optionnamelo ||
-        r['option_name_lo'] ||
-        r.optionlo ||
-        r['option_lo'] ||
-        r['ຕົວເລືອກ'] ||
-        r.option ||
-        '';
-      const rawOptEn =
-        r.optionnameen ||
-        r.optionname ||
-        r['option_name_en'] ||
-        r.optionen ||
-        r['option_en'] ||
-        '';
-
       const oLo = (rawOptLo || rawOptEn).trim();
       const oEn = (rawOptEn || autoSuggestEnFromLo(oLo) || oLo).trim();
       if (!oLo && !oEn) return;
 
-      const priceRaw = (r.pricedelta || r['price_delta'] || r.price || r['ລາຄາເພີ່ມ'] || '0')
-        .replace(/,/g, '')
-        .trim();
-      const priceDelta = Math.max(0, Number(priceRaw) || 0);
+      const priceRaw = pickVal(
+        r,
+        ['ລາຄາເພີ່ມ(₭)/extraprice(lak)', 'pricedelta', 'price_delta', 'price', 'ລາຄາເພີ່ມ'],
+        (k) => k.includes('extraprice') || k.includes('pricedelta') || k.includes('ລາຄາເພີ່ມ')
+      );
+      const cleanedPrice = priceRaw.replace(/[^\d.-]/g, '').trim();
+      const priceDelta = Math.max(0, Number(cleanedPrice) || 0);
 
       const existsOpt = groupEntry.options.some(
         (o) => o.nameLo.toLowerCase() === oLo.toLowerCase() && o.name.toLowerCase() === oEn.toLowerCase()
@@ -1408,10 +1526,10 @@ export const MenuView: React.FC<Props> = ({ onOpenRecipe }) => {
                   type="button"
                   onClick={handleExportModifiersCsv}
                   className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border border-[#E5DFD3] bg-white text-xs font-bold text-[#3E4740] hover:bg-[#FAF7F2] cursor-pointer"
-                  title={tr(language, 'ສົ່ງອອກຕົວເລືອກ (ລາວ + ອັງກິດ)', 'Export Modifiers (LA + EN)')}
+                  title={tr(language, 'ສົ່ງອອກ Excel (.xlsx) ແຍກຄໍລຳ ລາວ + ອັງກິດ', 'Export Modifiers to Excel (.xlsx) with LA + EN columns')}
                 >
                   <Download className="w-3.5 h-3.5" />
-                  Export
+                  Export Excel
                 </button>
                 {canCreate && (
                   <button
@@ -1422,7 +1540,7 @@ export const MenuView: React.FC<Props> = ({ onOpenRecipe }) => {
                       setModCsvOpen(true);
                     }}
                     className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border border-[#E5DFD3] bg-white text-xs font-bold text-[#14532D] hover:bg-[#FAF7F2] cursor-pointer"
-                    title={tr(language, 'ນຳເຂົ້າຕົວເລືອກ (ລາວ + ອັງກິດ)', 'Import Modifiers (LA + EN)')}
+                    title={tr(language, 'ນຳເຂົ້າຈາກ Excel (.xlsx) ຫຼື CSV (ລາວ + ອັງກິດ)', 'Import Modifiers from Excel (.xlsx) or CSV (LA + EN)')}
                   >
                     <Upload className="w-3.5 h-3.5" />
                     Import
@@ -2103,21 +2221,21 @@ export const MenuView: React.FC<Props> = ({ onOpenRecipe }) => {
         </div>
       </DraggableModal>
 
-      {/* Modifiers CSV Import Modal */}
+      {/* Modifiers Excel / CSV Import Modal */}
       <DraggableModal
         open={modCsvOpen}
         onClose={() => setModCsvOpen(false)}
         storageKey="modifiers_csv_import"
         maxWidthClass="max-w-2xl"
-        title={tr(language, 'ນຳເຂົ້າຕົວເລືອກປັບແຕ່ງ (Modifiers CSV Import)', 'Import Modifier Groups from CSV')}
+        title={tr(language, 'ນຳເຂົ້າຕົວເລືອກປັບແຕ່ງ (Excel / CSV Import)', 'Import Modifier Groups from Excel / CSV')}
       >
         <div className="space-y-4 text-xs">
           <div className="flex flex-wrap items-center justify-between gap-2 p-3 rounded-xl bg-[#FAF7F2] border border-[#E5DFD3]">
             <span className="text-[#4B554E]">
               {tr(
                 language,
-                'ນຳເຂົ້າກຸ່ມ ແລະ ຕົວເລືອກພ້ອມທັງພາສາລາວ ແລະ ອັງກິດ (groupNameLo, groupNameEn, optionNameLo, optionNameEn, priceDelta)',
-                'Bulk import modifier groups & options with both Lao and English names via UTF-8 CSV.'
+                'ຮອງຮັບໄຟລ໌ Excel (.xlsx) ແລະ CSV — ແຍກຄໍລຳ ຫົວຂໍ້ (ລາວ/ອັງກິດ), ຕົວເລືອກ (ລາວ/ອັງກິດ) ແລະ ລາຄາເພີ່ມ ຊັດເຈນ',
+                'Supports Excel (.xlsx) & CSV with separate bilingual columns for Group Title (LA/EN), Option (LA/EN), and Extra Price.'
               )}
             </span>
             <button
@@ -2126,7 +2244,7 @@ export const MenuView: React.FC<Props> = ({ onOpenRecipe }) => {
               className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-white border border-[#E5DFD3] font-bold text-[#14532D] hover:bg-[#EFE9DD] cursor-pointer"
             >
               <Download className="w-3.5 h-3.5" />
-              {tr(language, 'ແບບຟອມ CSV', 'Template')}
+              {tr(language, 'ແບບຟອມ Excel (.xlsx)', 'Excel Template')}
             </button>
           </div>
 
@@ -2155,7 +2273,7 @@ export const MenuView: React.FC<Props> = ({ onOpenRecipe }) => {
             <input
               ref={modCsvFileRef}
               type="file"
-              accept=".csv,text/csv"
+              accept=".xlsx,.xls,.csv,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel"
               className="hidden"
               onChange={(e) => {
                 const f = e.target.files?.[0];
@@ -2169,7 +2287,7 @@ export const MenuView: React.FC<Props> = ({ onOpenRecipe }) => {
               className="w-full py-4 rounded-xl border-2 border-dashed border-[#D6CEC0] bg-[#FAF7F2] hover:border-[#14532D] text-[#3E4740] font-bold flex items-center justify-center gap-2 cursor-pointer"
             >
               <Upload className="w-4 h-4 text-[#14532D]" />
-              {modCsvFileName || tr(language, 'ຄລິກເພື່ອເລືອກໄຟລ໌ .csv', 'Click to select .csv file')}
+              {modCsvFileName || tr(language, 'ຄລິກເພື່ອເລືອກໄຟລ໌ .xlsx ຫຼື .csv', 'Click to select .xlsx or .csv file')}
             </button>
           </div>
 

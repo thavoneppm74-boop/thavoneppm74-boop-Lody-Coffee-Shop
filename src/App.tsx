@@ -4,6 +4,7 @@ import { AlertJumpTarget, AppView, StationType } from './types/cafe';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { AuthGate } from './components/AuthGate';
 import { LayoutShell } from './components/LayoutShell';
+import { HomeLauncherView } from './components/HomeLauncherView';
 import { PublicOrderingView } from './components/PublicOrderingView';
 import { CustomerDisplayView } from './components/CustomerDisplayView';
 import { PublicTableMonitorView } from './components/PublicTableMonitorView';
@@ -20,11 +21,28 @@ import { DashboardView } from './components/DashboardView';
 import { FinanceView } from './components/FinanceView';
 import { EmployeesView } from './components/EmployeesView';
 import { SettingsView } from './components/SettingsView';
+import { VoiceAssistantProvider } from './components/VoiceCounterAssistant';
+import {
+  CustomerDisplayLauncherModal,
+  DisplayScreenPreset,
+} from './components/CustomerDisplayLauncherModal';
+import { AppVoiceBridge, registerAppVoiceBridge } from './utils/voiceActionBus';
 import {
   isPublicShareableOrigin,
   saveLocalPublicShareOrigin,
 } from './utils/shareLinks';
 import { attachAutoAudioUnlock } from './utils/soundAlerts';
+import {
+  clearViewDraft,
+  DraftEntry,
+  getAllDirtyDrafts,
+  inspectContainerHasUnsavedForm,
+  loadHomeIdleMinutes,
+  markViewDraft,
+  saveHomeIdleMinutes,
+  subscribeHomeIdleMinutes,
+  subscribeViewDrafts,
+} from './utils/workspaceDraft';
 
 interface InitialRouteConfig {
   view: AppView;
@@ -105,7 +123,7 @@ function parseInitialRoute(): InitialRouteConfig {
     const isDashboard = viewParam === 'dashboard' || normalizedPath === '/dashboard';
 
     return {
-      view: isStorefront ? 'storefront' : isDashboard ? 'dashboard' : 'pos',
+      view: isStorefront ? 'storefront' : isDashboard ? 'dashboard' : 'home',
       wantsStaffPortal: !isStorefront,
       branchId,
       kdsStation: 'all',
@@ -114,7 +132,7 @@ function parseInitialRoute(): InitialRouteConfig {
     };
   } catch {
     return {
-      view: 'pos',
+      view: 'home',
       wantsStaffPortal: true,
       branchId: null,
       kdsStation: 'all',
@@ -130,12 +148,48 @@ const AppContent: React.FC = () => {
     userProfile,
     hasPermission,
     branches,
+    activeBranchId,
     setActiveBranchId,
     settings,
     saveBusinessSettings,
+    categories,
+    modifierGroups,
+    products,
+    tables,
+    orders,
+    onlineOrders,
+    accounts,
+    ingredients,
+    savePosOrder,
+    completeOrderPayment,
+    recordCreditRepayment,
+    cancelOrder,
+    saveProduct,
+    deleteProduct,
+    saveCategory,
+    deleteCategory,
+    saveTable,
+    deleteTable,
+    updateTableStatus,
   } = useCafe();
   const [initialRoute] = useState<InitialRouteConfig>(() => parseInitialRoute());
   const [activeView, setActiveView] = useState<AppView>(initialRoute.view);
+  const [mountedViews, setMountedViews] = useState<AppView[]>(() => {
+    const v = initialRoute.view;
+    if (
+      v === 'home' ||
+      v === 'storefront' ||
+      v === 'customer_display' ||
+      v === 'tables_display'
+    ) {
+      return [];
+    }
+    return [v];
+  });
+  const [unfinishedDrafts, setUnfinishedDrafts] = useState<DraftEntry[]>(() =>
+    getAllDirtyDrafts()
+  );
+  const [idleMinutes, setIdleMinutes] = useState<number>(() => loadHomeIdleMinutes());
   const [wantsStaffPortal, setWantsStaffPortal] = useState(initialRoute.wantsStaffPortal);
   const [kdsKioskMode, setKdsKioskMode] = useState(initialRoute.kdsKiosk);
   const [posTableId, setPosTableId] = useState<string | null>(null);
@@ -149,12 +203,114 @@ const AppContent: React.FC = () => {
   const [onlineHighlightResId, setOnlineHighlightResId] = useState<string | null>(null);
   const [inventoryHighlightId, setInventoryHighlightId] = useState<string | null>(null);
   const [recipeProductId, setRecipeProductId] = useState<string | null>(null);
+  const [voiceLauncherPreset, setVoiceLauncherPreset] = useState<DisplayScreenPreset | null>(null);
+  const voiceNavRef = useRef<
+    ((view: AppView, opts?: { tableId?: string; orderId?: string }) => void) | null
+  >(null);
   const appliedUrlBranchRef = useRef(false);
   const syncedPublicUrlRef = useRef(false);
+  const lastActivityRef = useRef<number>(Date.now());
+  const viewRefs = useRef<Partial<Record<AppView, HTMLDivElement | null>>>({});
+  const prevUidRef = useRef<string | null>(null);
 
   useEffect(() => {
     return attachAutoAudioUnlock();
   }, []);
+
+  useEffect(() => {
+    if (!userProfile) {
+      registerAppVoiceBridge(null);
+      return;
+    }
+    const bridge: AppVoiceBridge = {
+      activeBranchId,
+      activeView,
+      settings,
+      categories,
+      modifierGroups,
+      products,
+      tables,
+      orders,
+      onlineOrders,
+      accounts,
+      ingredients,
+      hasPermission,
+      navigateView: (view, opts) => {
+        voiceNavRef.current?.(view, opts);
+      },
+      openExternalLauncherModal: (preset) => {
+        setVoiceLauncherPreset(preset || 'customer_display');
+      },
+      savePosOrder,
+      completeOrderPayment,
+      recordCreditRepayment,
+      cancelOrder,
+      saveProduct,
+      deleteProduct,
+      saveCategory,
+      deleteCategory,
+      saveTable,
+      deleteTable,
+      updateTableStatus,
+    };
+    registerAppVoiceBridge(bridge);
+    return () => registerAppVoiceBridge(null);
+  }, [
+    userProfile,
+    activeBranchId,
+    activeView,
+    settings,
+    categories,
+    modifierGroups,
+    products,
+    tables,
+    orders,
+    onlineOrders,
+    accounts,
+    ingredients,
+    hasPermission,
+    savePosOrder,
+    completeOrderPayment,
+    recordCreditRepayment,
+    cancelOrder,
+    saveProduct,
+    deleteProduct,
+    saveCategory,
+    deleteCategory,
+    saveTable,
+    deleteTable,
+    updateTableStatus,
+  ]);
+
+  useEffect(() => {
+    const unsubDrafts = subscribeViewDrafts(() => setUnfinishedDrafts(getAllDirtyDrafts()));
+    const unsubIdle = subscribeHomeIdleMinutes(setIdleMinutes);
+    return () => {
+      unsubDrafts();
+      unsubIdle();
+    };
+  }, []);
+
+  // Reset mounted views on sign-out / account switch so a new user lands cleanly on Home Launcher
+  useEffect(() => {
+    const uid = userProfile?.uid || null;
+    if (prevUidRef.current && uid !== prevUidRef.current) {
+      setMountedViews([]);
+      getAllDirtyDrafts().forEach((d) => clearViewDraft(d.view));
+      if (
+        initialRoute.view !== 'kds' &&
+        initialRoute.view !== 'customer_display' &&
+        initialRoute.view !== 'tables_display' &&
+        initialRoute.view !== 'storefront'
+      ) {
+        setActiveView('home');
+      }
+    }
+    if (uid && !prevUidRef.current) {
+      lastActivityRef.current = Date.now();
+    }
+    prevUidRef.current = uid;
+  }, [userProfile?.uid, initialRoute.view]);
 
   useEffect(() => {
     if (appliedUrlBranchRef.current || !initialRoute.branchId || branches.length === 0) return;
@@ -213,6 +369,7 @@ const AppContent: React.FC = () => {
   useEffect(() => {
     if (!userProfile) return;
     if (
+      activeView === 'home' ||
       activeView === 'storefront' ||
       activeView === 'customer_display' ||
       activeView === 'tables_display'
@@ -231,8 +388,103 @@ const AppContent: React.FC = () => {
       activeView === 'promotions' ? 'menu' : (activeView as Parameters<typeof hasPermission>[0]);
     if (hasPermission(currentPermModule, 'view')) return;
     const firstAllowed = priority.find((p) => hasPermission(p.module, 'view'));
-    if (firstAllowed) setActiveView(firstAllowed.view);
+    if (firstAllowed) {
+      setMountedViews([firstAllowed.view]);
+      setActiveView(firstAllowed.view);
+    } else {
+      setActiveView('home');
+    }
   }, [userProfile, activeView, hasPermission]);
+
+  const syncDomDraftForView = (view: AppView) => {
+    if (
+      view === 'pos' ||
+      view === 'home' ||
+      view === 'storefront' ||
+      view === 'customer_display' ||
+      view === 'tables_display'
+    ) {
+      return;
+    }
+    const hasUnsaved = inspectContainerHasUnsavedForm(viewRefs.current[view] || null);
+    if (hasUnsaved) {
+      markViewDraft(view, true, {
+        lo: 'ມີແບບຟອມປ້ອນຄ້າງໄວ້',
+        en: 'Unfinished form open',
+      });
+    } else {
+      clearViewDraft(view);
+    }
+  };
+
+  const goToHomeLauncher = () => {
+    if (
+      activeView !== 'home' &&
+      activeView !== 'storefront' &&
+      activeView !== 'customer_display' &&
+      activeView !== 'tables_display'
+    ) {
+      syncDomDraftForView(activeView);
+      setMountedViews((prev) => (prev.includes(activeView) ? prev : [...prev, activeView]));
+    }
+    setActiveView('home');
+  };
+
+  // Global user activity tracking + idle auto-return to Home Launcher screensaver
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const bump = () => {
+      const now = Date.now();
+      if (now - lastActivityRef.current > 1000) {
+        lastActivityRef.current = now;
+      }
+    };
+    window.addEventListener('pointerdown', bump, { passive: true, capture: true });
+    window.addEventListener('keydown', bump, { passive: true, capture: true });
+    window.addEventListener('wheel', bump, { passive: true, capture: true });
+    window.addEventListener('touchstart', bump, { passive: true, capture: true });
+    window.addEventListener('input', bump, { passive: true, capture: true });
+    window.addEventListener('change', bump, { passive: true, capture: true });
+    return () => {
+      window.removeEventListener('pointerdown', bump, true);
+      window.removeEventListener('keydown', bump, true);
+      window.removeEventListener('wheel', bump, true);
+      window.removeEventListener('touchstart', bump, true);
+      window.removeEventListener('input', bump, true);
+      window.removeEventListener('change', bump, true);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!userProfile || idleMinutes <= 0) return;
+    if (
+      activeView === 'home' ||
+      activeView === 'storefront' ||
+      activeView === 'customer_display' ||
+      activeView === 'tables_display' ||
+      (activeView === 'kds' && kdsKioskMode)
+    ) {
+      return;
+    }
+    const id = window.setInterval(() => {
+      if (Date.now() - lastActivityRef.current >= idleMinutes * 60_000) {
+        if (activeView !== 'pos') {
+          const hasUnsaved = inspectContainerHasUnsavedForm(viewRefs.current[activeView] || null);
+          if (hasUnsaved) {
+            markViewDraft(activeView, true, {
+              lo: 'ມີແບບຟອມປ້ອນຄ້າງໄວ້',
+              en: 'Unfinished form open',
+            });
+          } else {
+            clearViewDraft(activeView);
+          }
+        }
+        setMountedViews((prev) => (prev.includes(activeView) ? prev : [...prev, activeView]));
+        setActiveView('home');
+      }
+    }, 5000);
+    return () => window.clearInterval(id);
+  }, [userProfile, idleMinutes, activeView, kdsKioskMode]);
 
   if (!authReady) {
     return (
@@ -248,7 +500,7 @@ const AppContent: React.FC = () => {
         initialBranchId={initialRoute.branchId}
         onOpenStaffPortal={() => {
           setWantsStaffPortal(true);
-          setActiveView('pos');
+          setActiveView('home');
         }}
       />
     );
@@ -260,7 +512,7 @@ const AppContent: React.FC = () => {
         initialBranchId={initialRoute.branchId}
         onOpenStaffPortal={() => {
           setWantsStaffPortal(true);
-          setActiveView('pos');
+          setActiveView('home');
         }}
       />
     );
@@ -271,7 +523,7 @@ const AppContent: React.FC = () => {
       <PublicOrderingView
         onOpenStaffPortal={() => {
           setWantsStaffPortal(true);
-          if (userProfile) setActiveView('pos');
+          if (userProfile) setActiveView('home');
         }}
       />
     );
@@ -289,9 +541,51 @@ const AppContent: React.FC = () => {
     );
   }
 
+  const openWorkspaceView = (
+    nextView: AppView,
+    options?: { isResume?: boolean; fromSidebar?: boolean }
+  ) => {
+    lastActivityRef.current = Date.now();
+    if (nextView === 'home') {
+      goToHomeLauncher();
+      return;
+    }
+    if (nextView === 'storefront') {
+      setActiveView('storefront');
+      return;
+    }
+
+    const dirtyViews = new Set(getAllDirtyDrafts().map((d) => d.view));
+    setMountedViews((prev) => {
+      const kept = prev.filter((v) => v === nextView || dirtyViews.has(v));
+      if (!kept.includes(nextView)) kept.push(nextView);
+      return kept;
+    });
+
+    if (!options?.isResume) {
+      if (nextView === 'pos' && options?.fromSidebar) {
+        setPosTableId(null);
+        setPosOrderId(null);
+        setPosOnlineOrderId(null);
+        setPosReservationId(null);
+        setPosEnterSignal((s) => s + 1);
+      } else if (nextView === 'kds' && options?.fromSidebar) {
+        setKdsHighlightTicketId(null);
+        setKdsEnterSignal((s) => s + 1);
+      }
+    }
+
+    setActiveView(nextView);
+  };
+
+  const handleDismissDraft = (view: AppView) => {
+    clearViewDraft(view);
+    setMountedViews((prev) => prev.filter((v) => v === activeView || v !== view));
+  };
+
   const jumpToRecipe = (productId: string) => {
     setRecipeProductId(productId);
-    setActiveView('recipes');
+    openWorkspaceView('recipes');
   };
 
   const jumpToPosTable = (tableId: string) => {
@@ -299,7 +593,7 @@ const AppContent: React.FC = () => {
     setPosOnlineOrderId(null);
     setPosReservationId(null);
     setPosTableId(tableId);
-    setActiveView('pos');
+    openWorkspaceView('pos', { isResume: true });
   };
 
   const jumpToPosOrder = (orderId: string) => {
@@ -307,7 +601,19 @@ const AppContent: React.FC = () => {
     setPosOnlineOrderId(null);
     setPosReservationId(null);
     setPosOrderId(orderId);
-    setActiveView('pos');
+    openWorkspaceView('pos', { isResume: true });
+  };
+
+  voiceNavRef.current = (view, opts) => {
+    if (view === 'pos' && opts?.tableId) {
+      jumpToPosTable(opts.tableId);
+      return;
+    }
+    if (view === 'pos' && opts?.orderId) {
+      jumpToPosOrder(opts.orderId);
+      return;
+    }
+    openWorkspaceView(view, { isResume: true });
   };
 
   const handleNavigateAlert = (target: AlertJumpTarget) => {
@@ -326,7 +632,7 @@ const AppContent: React.FC = () => {
         setPosReservationId(null);
         setPosOrderId(target.posOrderId);
       }
-      setActiveView('pos');
+      openWorkspaceView('pos', { isResume: true });
       return;
     }
 
@@ -335,24 +641,24 @@ const AppContent: React.FC = () => {
       if (!target.kdsTicketId) {
         setKdsEnterSignal((s) => s + 1);
       }
-      setActiveView('kds');
+      openWorkspaceView('kds', { isResume: true });
       return;
     }
 
     if (target.view === 'online_orders') {
       setOnlineHighlightOrderId(target.onlineOrderId || null);
       setOnlineHighlightResId(target.reservationId || null);
-      setActiveView('online_orders');
+      openWorkspaceView('online_orders', { isResume: true });
       return;
     }
 
     if (target.view === 'inventory') {
       setInventoryHighlightId(target.ingredientId || null);
-      setActiveView('inventory');
+      openWorkspaceView('inventory', { isResume: true });
       return;
     }
 
-    setActiveView(target.view);
+    openWorkspaceView(target.view);
   };
 
   if (activeView === 'kds' && kdsKioskMode && hasPermission('kds', 'view')) {
@@ -365,30 +671,15 @@ const AppContent: React.FC = () => {
         onExitKiosk={() => {
           setKdsKioskMode(false);
           setKdsEnterSignal((s) => s + 1);
+          openWorkspaceView('kds');
         }}
       />
     );
   }
 
-  return (
-    <LayoutShell
-      activeView={activeView}
-      onNavigateAlert={handleNavigateAlert}
-      onSelectView={(nextView) => {
-        if (nextView === 'pos') {
-          setPosTableId(null);
-          setPosOrderId(null);
-          setPosOnlineOrderId(null);
-          setPosReservationId(null);
-          setPosEnterSignal((s) => s + 1);
-        } else if (nextView === 'kds') {
-          setKdsHighlightTicketId(null);
-          setKdsEnterSignal((s) => s + 1);
-        }
-        setActiveView(nextView);
-      }}
-    >
-      {activeView === 'pos' && (
+  const renderSingleView = (view: AppView) => {
+    if (view === 'pos') {
+      return (
         <PosView
           preselectedTableId={posTableId}
           preselectedOrderId={posOrderId}
@@ -401,9 +692,11 @@ const AppContent: React.FC = () => {
           onClearPreselectedReservation={() => setPosReservationId(null)}
           onOpenRecipe={jumpToRecipe}
         />
-      )}
-      {activeView === 'tables' && <TablesView onOpenTableInPos={jumpToPosTable} />}
-      {activeView === 'kds' && (
+      );
+    }
+    if (view === 'tables') return <TablesView onOpenTableInPos={jumpToPosTable} />;
+    if (view === 'kds') {
+      return (
         <KdsView
           onOpenOrderInPos={jumpToPosOrder}
           initialStation={initialRoute.kdsStation}
@@ -412,18 +705,22 @@ const AppContent: React.FC = () => {
           highlightTicketId={kdsHighlightTicketId}
           onClearHighlightTicket={() => setKdsHighlightTicketId(null)}
         />
-      )}
-      {activeView === 'recipes' && <RecipesView selectedProductId={recipeProductId} />}
-      {activeView === 'members' && <MembersView />}
-      {activeView === 'promotions' && <PromotionsView />}
-      {activeView === 'menu' && <MenuView onOpenRecipe={jumpToRecipe} />}
-      {activeView === 'inventory' && (
+      );
+    }
+    if (view === 'recipes') return <RecipesView selectedProductId={recipeProductId} />;
+    if (view === 'members') return <MembersView />;
+    if (view === 'promotions') return <PromotionsView />;
+    if (view === 'menu') return <MenuView onOpenRecipe={jumpToRecipe} />;
+    if (view === 'inventory') {
+      return (
         <InventoryView
           highlightIngredientId={inventoryHighlightId}
           onClearHighlightIngredient={() => setInventoryHighlightId(null)}
         />
-      )}
-      {activeView === 'online_orders' && (
+      );
+    }
+    if (view === 'online_orders') {
+      return (
         <OnlineOrdersView
           onOpenTableInPos={jumpToPosTable}
           onOpenOrderInPos={jumpToPosOrder}
@@ -434,12 +731,76 @@ const AppContent: React.FC = () => {
             setOnlineHighlightResId(null);
           }}
         />
+      );
+    }
+    if (view === 'dashboard') return <DashboardView />;
+    if (view === 'finance') return <FinanceView />;
+    if (view === 'employees') return <EmployeesView />;
+    if (view === 'settings') return <SettingsView />;
+    return null;
+  };
+
+  return (
+    <VoiceAssistantProvider>
+      {activeView === 'home' && (
+        <HomeLauncherView
+          onOpenView={(v) => openWorkspaceView(v, { isResume: false })}
+          onResumeView={(v) => openWorkspaceView(v, { isResume: true })}
+          onDismissDraft={handleDismissDraft}
+          onNavigateAlert={handleNavigateAlert}
+          unfinishedDrafts={unfinishedDrafts}
+          idleMinutes={idleMinutes}
+          onChangeIdleMinutes={(mins) => {
+            saveHomeIdleMinutes(mins);
+            setIdleMinutes(mins);
+            lastActivityRef.current = Date.now();
+          }}
+        />
       )}
-      {activeView === 'dashboard' && <DashboardView />}
-      {activeView === 'finance' && <FinanceView />}
-      {activeView === 'employees' && <EmployeesView />}
-      {activeView === 'settings' && <SettingsView />}
-    </LayoutShell>
+
+      {mountedViews.length > 0 && (
+        <div className={activeView === 'home' ? 'hidden' : ''} aria-hidden={activeView === 'home'}>
+          <LayoutShell
+            activeView={activeView}
+            onGoHome={goToHomeLauncher}
+            onNavigateAlert={handleNavigateAlert}
+            onSelectView={(nextView) => openWorkspaceView(nextView, { fromSidebar: true })}
+          >
+            {mountedViews.map((v) => (
+              <div
+                key={v}
+                ref={(el) => {
+                  viewRefs.current[v] = el;
+                }}
+                className={activeView === v ? '' : 'hidden'}
+                onInputCapture={() => {
+                  window.setTimeout(() => syncDomDraftForView(v), 50);
+                }}
+                onChangeCapture={() => {
+                  window.setTimeout(() => syncDomDraftForView(v), 50);
+                }}
+                onSubmitCapture={() => {
+                  window.setTimeout(() => syncDomDraftForView(v), 250);
+                }}
+                onClickCapture={() => {
+                  window.setTimeout(() => syncDomDraftForView(v), 220);
+                }}
+              >
+                {renderSingleView(v)}
+              </div>
+            ))}
+          </LayoutShell>
+        </div>
+      )}
+
+      {voiceLauncherPreset && (
+        <CustomerDisplayLauncherModal
+          open={Boolean(voiceLauncherPreset)}
+          onClose={() => setVoiceLauncherPreset(null)}
+          initialPreset={voiceLauncherPreset}
+        />
+      )}
+    </VoiceAssistantProvider>
   );
 };
 
